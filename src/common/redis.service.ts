@@ -53,4 +53,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     const value = await this.client.get(key);
     return value ? parseInt(value, 10) : 0;
   }
+
+  async acquireLock(key: string, ttlSeconds: number): Promise<boolean> {
+    const result = await this.client.set(key, '1', 'EX', Math.max(1, ttlSeconds), 'NX');
+    return result === 'OK';
+  }
 }

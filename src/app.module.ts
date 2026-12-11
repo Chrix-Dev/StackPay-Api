@@ -16,6 +16,8 @@ import { WalletModule } from './wallet/wallet.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { AdminModule } from './admin/admin.module';
 import { WorkspacesModule } from './workspaces/workspaces.module';
+import { ProviderConnectionsModule } from './provider-connections/provider-connections.module';
+import { IngestionModule } from './ingestion/ingestion.module';
 import { validateEnv } from './common/env.validation';
 
 const legacyModules =
@@ -56,6 +58,8 @@ const legacyModules =
     WorkspacesModule,
     AuthModule,
     KeysModule,
+    ProviderConnectionsModule,
+    IngestionModule,
     PaymentsModule,
     WebhooksModule,
     DashboardModule,

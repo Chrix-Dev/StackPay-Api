@@ -45,6 +45,48 @@ enum WorkspacePlan {
   GROWTH
 }
 
+enum PaymentProviderType {
+  PAYSTACK
+  FLUTTERWAVE
+}
+
+enum ConnectionStatus {
+  ACTIVE
+  DEGRADED
+  INVALID_CREDENTIALS
+  DISABLED
+}
+
+enum PaymentProviderStatus {
+  INITIALIZED
+  PENDING
+  SUCCEEDED
+  FAILED
+  REVERSED
+  ABANDONED
+}
+
+enum ApplicationFulfilmentStatus {
+  UNKNOWN
+  EXPECTED
+  PENDING
+  FULFILLED
+  FAILED
+}
+
+enum IngestionSource {
+  POLL
+  WEBHOOK
+}
+
+enum TimelineSource {
+  PROVIDER_POLL
+  PROVIDER_WEBHOOK
+  MERCHANT_API
+  RECONCILIATION_ENGINE
+  USER_ACTION
+}
+
 model Developer {
   id                     String    @id @default(uuid())
   email                  String    @unique
@@ -82,11 +124,15 @@ model Workspace {
   createdAt DateTime      @default(now())
   updatedAt DateTime      @updatedAt
 
-  members     WorkspaceMember[]
-  apiKeys     ApiKey[]
-  webhooks    Webhook[]
-  auditLogs   AuditLog[]
-  requestLogs RequestLog[]
+  members             WorkspaceMember[]
+  apiKeys             ApiKey[]
+  webhooks            Webhook[]
+  auditLogs           AuditLog[]
+  requestLogs         RequestLog[]
+  providerConnections ProviderConnection[]
+  payments            Payment[]
+  providerEvents      ProviderEvent[]
+  timelineEvents      PaymentTimelineEvent[]
 }
 
 model WorkspaceMember {
@@ -252,4 +298,106 @@ model RefreshToken {
 
   @@index([developerId, revoked])
   @@index([familyId])
+}
+
+model ProviderConnection {
+  id                     String              @id @default(uuid())
+  workspaceId            String
+  provider               PaymentProviderType @default(PAYSTACK)
+  environment            KeyEnvironment      @default(TEST)
+  label                  String
+  status                 ConnectionStatus    @default(ACTIVE)
+  encryptedSecret        String
+  encryptionKeyVersion   Int                 @default(1)
+  secretLast4            String
+  webhookSecretEncrypted String?
+  lastSyncedAt           DateTime?
+  lastSyncCursor         String?
+  lastErrorCode          String?
+  lastErrorMessage       String?
+  healthCheckedAt        DateTime?
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+
+  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  payments       Payment[]
+  providerEvents ProviderEvent[]
+
+  @@unique([workspaceId, provider, environment, label])
+  @@index([workspaceId, status])
+  @@index([provider, status])
+}
+
+model Payment {
+  id                    String                      @id @default(uuid())
+  workspaceId           String
+  providerConnectionId  String
+  provider              PaymentProviderType
+  environment           KeyEnvironment
+  providerReference     String
+  providerTransactionId String?
+  amountMinor           BigInt
+  currency              String
+  providerStatus        PaymentProviderStatus       @default(PENDING)
+  applicationStatus     ApplicationFulfilmentStatus @default(UNKNOWN)
+  customerEmailMasked   String?
+  channel               String?
+  paidAt                DateTime?
+  firstSeenAt           DateTime                    @default(now())
+  lastProviderCheckedAt DateTime?
+  createdAt             DateTime                    @default(now())
+  updatedAt             DateTime                    @updatedAt
+
+  workspace          Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  providerConnection ProviderConnection     @relation(fields: [providerConnectionId], references: [id], onDelete: Cascade)
+  providerEvents     ProviderEvent[]
+  timelineEvents     PaymentTimelineEvent[]
+
+  @@unique([workspaceId, provider, environment, providerReference])
+  @@index([workspaceId, createdAt, id])
+  @@index([workspaceId, providerStatus, applicationStatus])
+  @@index([providerConnectionId, createdAt])
+}
+
+model ProviderEvent {
+  id                   String              @id @default(uuid())
+  workspaceId          String
+  providerConnectionId String
+  paymentId            String?
+  provider             PaymentProviderType
+  source               IngestionSource
+  providerEventType    String
+  providerEventId      String?
+  providerReference    String?
+  payloadHash          String
+  rawPayload           Json
+  receivedAt           DateTime            @default(now())
+  processedAt          DateTime?
+
+  workspace          Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  providerConnection ProviderConnection @relation(fields: [providerConnectionId], references: [id], onDelete: Cascade)
+  payment            Payment?           @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@unique([workspaceId, providerConnectionId, payloadHash])
+  @@index([workspaceId, providerReference])
+  @@index([paymentId, receivedAt])
+}
+
+model PaymentTimelineEvent {
+  id          String         @id @default(uuid())
+  workspaceId String
+  paymentId   String
+  source      TimelineSource
+  eventType   String
+  summary     String
+  evidence    Json?
+  dedupKey    String?
+  occurredAt  DateTime
+  createdAt   DateTime       @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  payment   Payment   @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@unique([paymentId, dedupKey])
+  @@index([workspaceId, paymentId, occurredAt])
 }

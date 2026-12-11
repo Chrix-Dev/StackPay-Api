@@ -1,19 +1,25 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import request from 'supertest';
+import * as crypto from 'crypto';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { CryptoService } from '../src/common/crypto.service';
 
 jest.setTimeout(30000);
 
 describe('StackPay E2E (Phase 0 & Phase 1 Multi-Tenant Foundations)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
+  let cryptoService: CryptoService;
 
   let tokenA: string;
   let refreshA: string;
   let workspaceAId: string;
   let keyAId: string;
+  let connectionAId: string;
+  let paymentAId: string;
+  const paystackTestSecretA = 'sk_test_e2e_workspace_a_secret_key_9988';
 
   let tokenB: string;
   let workspaceBId: string;
@@ -38,6 +44,7 @@ describe('StackPay E2E (Phase 0 & Phase 1 Multi-Tenant Foundations)', () => {
     await app.init();
 
     prisma = moduleFixture.get<PrismaService>(PrismaService);
+    cryptoService = moduleFixture.get<CryptoService>(CryptoService);
   }, 30000);
 
   afterAll(async () => {
@@ -216,6 +223,112 @@ describe('StackPay E2E (Phase 0 & Phase 1 Multi-Tenant Foundations)', () => {
         .set('x-workspace-id', workspaceAId)
         .send({ url: 'http://169.254.169.254/latest/meta-data' });
       expect(res.status).toBe(400);
+    });
+  });
+
+  describe('Phase 2 Paystack Webhook Ingestion, Deduplication & Isolation', () => {
+    it('ingests signed raw-body Paystack webhook, deduplicates retries, and hides secrets', async () => {
+      const encrypted = cryptoService.encrypt(paystackTestSecretA);
+      const conn = await prisma.providerConnection.create({
+        data: {
+          workspaceId: workspaceAId,
+          provider: 'PAYSTACK',
+          environment: 'TEST',
+          label: 'E2E Paystack Test',
+          status: 'ACTIVE',
+          encryptedSecret: encrypted.ciphertext,
+          encryptionKeyVersion: encrypted.keyVersion,
+          secretLast4: '9988',
+        },
+      });
+      connectionAId = conn.id;
+
+      // Listing connections must never return encryptedSecret or raw key
+      const listConnRes = await request(app.getHttpServer())
+        .get('/api/v1/connections')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('x-workspace-id', workspaceAId);
+      expect(listConnRes.status).toBe(200);
+      expect(JSON.stringify(listConnRes.body)).not.toContain(paystackTestSecretA);
+      expect(JSON.stringify(listConnRes.body)).not.toContain(encrypted.ciphertext);
+
+      const webhookBody = JSON.stringify({
+        event: 'charge.success',
+        data: {
+          id: 5512345,
+          reference: `ps_e2e_${Date.now()}`,
+          status: 'success',
+          amount: 1500000,
+          currency: 'NGN',
+          channel: 'card',
+          customer: { email: 'payer@customer.ng' },
+        },
+      });
+      const validSig = crypto
+        .createHmac('sha512', paystackTestSecretA)
+        .update(Buffer.from(webhookBody, 'utf8'))
+        .digest('hex');
+
+      // Invalid signature rejected with 400
+      const badRes = await request(app.getHttpServer())
+        .post(`/api/v1/ingest/webhooks/paystack/${connectionAId}`)
+        .set('Content-Type', 'application/json')
+        .set('x-paystack-signature', 'invalid-signature')
+        .send(webhookBody);
+      expect(badRes.status).toBe(400);
+
+      // Valid signed webhook persists normalized Payment + ProviderEvent + Timeline
+      const okRes = await request(app.getHttpServer())
+        .post(`/api/v1/ingest/webhooks/paystack/${connectionAId}`)
+        .set('Content-Type', 'application/json')
+        .set('x-paystack-signature', validSig)
+        .send(webhookBody);
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.received).toBe(true);
+      expect(okRes.body.duplicate).toBe(false);
+      expect(okRes.body.paymentId).toBeDefined();
+      paymentAId = okRes.body.paymentId;
+
+      // Duplicate webhook delivery is cleanly deduplicated
+      const dupRes = await request(app.getHttpServer())
+        .post(`/api/v1/ingest/webhooks/paystack/${connectionAId}`)
+        .set('Content-Type', 'application/json')
+        .set('x-paystack-signature', validSig)
+        .send(webhookBody);
+      expect(dupRes.status).toBe(200);
+      expect(dupRes.body.duplicate).toBe(true);
+      expect(dupRes.body.paymentId).toBe(paymentAId);
+    });
+
+    it('User A can read Payment & Timeline, while User B is isolated (404)', async () => {
+      const detailA = await request(app.getHttpServer())
+        .get(`/api/v1/payments/${paymentAId}`)
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('x-workspace-id', workspaceAId);
+      expect(detailA.status).toBe(200);
+      expect(detailA.body.amountMinor).toBe('1500000');
+      expect(detailA.body.providerStatus).toBe('SUCCEEDED');
+      expect(detailA.body.customerEmailMasked).toBe('pa***@customer.ng');
+      expect(detailA.body.timelineEvents.length).toBeGreaterThan(0);
+
+      const [connB, payB, timelineB] = await Promise.all([
+        request(app.getHttpServer())
+          .get(`/api/v1/connections/${connectionAId}`)
+          .set('Authorization', `Bearer ${tokenB}`)
+          .set('x-workspace-id', workspaceBId),
+        request(app.getHttpServer())
+          .get(`/api/v1/payments/${paymentAId}`)
+          .set('Authorization', `Bearer ${tokenB}`)
+          .set('x-workspace-id', workspaceBId),
+        request(app.getHttpServer())
+          .get(`/api/v1/payments/${paymentAId}/timeline`)
+          .set('Authorization', `Bearer ${tokenB}`)
+          .set('x-workspace-id', workspaceBId),
+      ]);
+
+      expect(connB.status).toBe(404);
+      expect(payB.status).toBe(404);
+      expect(timelineB.status).toBe(404);
     });
   });
 });
