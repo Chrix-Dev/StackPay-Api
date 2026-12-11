@@ -1,6 +1,7 @@
 import { Controller, Post, Body, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { CombinedAuthGuard } from '../common/guards/combined-auth.guard';
+import { LegacyModuleGuard } from '../common/guards/legacy-module.guard';
 import { IdentityService } from './identity.service';
 import { VerifyBvnDto } from './dto/verify-bvn.dto';
 import { VerifyNinDto } from './dto/verify-nin.dto';
@@ -8,7 +9,7 @@ import { ResolveBankDto } from './dto/resolve-bank.dto';
 
 @ApiTags('Identity')
 @ApiBearerAuth()
-@UseGuards(CombinedAuthGuard)
+@UseGuards(LegacyModuleGuard, CombinedAuthGuard)
 @Controller('api/v1/identity')
 export class IdentityController {
   constructor(private identityService: IdentityService) {}

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, BadRequestException } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { firstValueFrom } from 'rxjs';
@@ -7,7 +7,10 @@ import {
   PaymentProvider,
   InitializePaymentData,
   PaymentResponse,
+  VerifiedPaymentResponse,
 } from './payment-provider.interface';
+
+const SAFE_REFERENCE_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 
 @Injectable()
 export class PaystackProvider implements PaymentProvider {
@@ -26,7 +29,18 @@ export class PaystackProvider implements PaymentProvider {
     };
   }
 
+  private assertValidReference(reference: string): void {
+    if (
+      !reference ||
+      !SAFE_REFERENCE_PATTERN.test(reference) ||
+      reference.includes('..')
+    ) {
+      throw new BadRequestException('Invalid payment reference format');
+    }
+  }
+
   async initializePayment(data: InitializePaymentData): Promise<PaymentResponse> {
+    this.assertValidReference(data.reference);
     this.logger.info({ reference: data.reference }, 'Initializing Paystack payment');
 
     const response = await firstValueFrom(
@@ -34,7 +48,7 @@ export class PaystackProvider implements PaymentProvider {
         `${this.baseUrl}/transaction/initialize`,
         {
           email: data.email,
-          amount: data.amount * 100,
+          amount: Math.round(data.amount * 100),
           currency: data.currency,
           reference: data.reference,
           metadata: { description: data.description },
@@ -48,36 +62,57 @@ export class PaystackProvider implements PaymentProvider {
       reference: data.reference,
       paymentUrl: response.data.data.authorization_url,
       status: 'pending',
-      raw: response.data,
     };
   }
 
-  async verifyPayment(reference: string): Promise<any> {
+  async verifyPayment(reference: string): Promise<VerifiedPaymentResponse> {
+    this.assertValidReference(reference);
     this.logger.info({ reference }, 'Verifying Paystack payment');
 
+    const encodedRef = encodeURIComponent(reference);
     const response = await firstValueFrom(
       this.http.get(
-        `${this.baseUrl}/transaction/verify/${reference}`,
+        `${this.baseUrl}/transaction/verify/${encodedRef}`,
         { headers: this.headers },
       ),
     );
 
+    const tx = response.data?.data;
+
     return {
       provider: 'paystack',
       reference,
-      status: response.data.data.status,
-      amount: response.data.data.amount / 100,
-      currency: response.data.data.currency,
-      raw: response.data,
+      status: tx?.status ?? 'unknown',
+      amount: typeof tx?.amount === 'number' ? tx.amount / 100 : 0,
+      currency: tx?.currency ?? 'NGN',
     };
   }
 
-  verifyWebhookSignature(signature: string, payload: any): boolean {
-    const hash = crypto
-      .createHmac('sha512', process.env.PAYSTACK_SECRET_KEY!)
-      .update(JSON.stringify(payload))
+  verifyWebhookSignature(
+    signature: string | undefined,
+    rawBody?: Buffer | string,
+  ): boolean {
+    const secret = process.env.PAYSTACK_SECRET_KEY;
+    if (!secret || !signature || rawBody === undefined || rawBody === null) {
+      return false;
+    }
+
+    const payloadBuffer = Buffer.isBuffer(rawBody)
+      ? rawBody
+      : Buffer.from(rawBody, 'utf8');
+
+    const expectedHash = crypto
+      .createHmac('sha512', secret)
+      .update(payloadBuffer)
       .digest('hex');
 
-    return hash === signature;
+    const expectedBuf = Buffer.from(expectedHash, 'utf8');
+    const providedBuf = Buffer.from(signature, 'utf8');
+
+    if (expectedBuf.length !== providedBuf.length) {
+      return false;
+    }
+
+    return crypto.timingSafeEqual(expectedBuf, providedBuf);
   }
 }

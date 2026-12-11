@@ -8,7 +8,27 @@ export class WebhookProcessor {
 
   @Process('deliver')
   async handleDelivery(job: Job) {
-    const { webhook, payload, deliveryId } = job.data;
-    await this.webhooksService.deliverWebhook(webhook, payload, deliveryId, job.attemptsMade + 1);
+    const { webhookId, webhook, payload, deliveryId } = job.data;
+    const attemptNumber = job.attemptsMade + 1;
+
+    const success = webhookId
+      ? await this.webhooksService.deliverWebhookById(
+          webhookId,
+          payload,
+          deliveryId,
+          attemptNumber,
+        )
+      : await this.webhooksService.deliverWebhook(
+          webhook,
+          payload,
+          deliveryId,
+          attemptNumber,
+        );
+
+    if (!success) {
+      throw new Error(
+        `Webhook delivery failed for deliveryId=${deliveryId ?? 'unknown'} (attempt ${attemptNumber})`,
+      );
+    }
   }
 }

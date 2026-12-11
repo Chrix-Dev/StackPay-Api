@@ -139,15 +139,22 @@ describe('PaymentsService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('should return received true on valid Paystack webhook', async () => {
+    it('should return received true on valid Paystack webhook and forward rawBody', async () => {
       mockPaystackProvider.verifyWebhookSignature.mockReturnValue(true);
+      const rawBody = Buffer.from('{"event":"charge.success","data":{"reference":"sp_123"}}');
 
       const result = await paymentsService.handleWebhook(
         'valid-signature',
         { event: 'charge.success', data: { reference: 'sp_123' } },
+        undefined,
+        rawBody,
       );
 
       expect(result.received).toBe(true);
+      expect(mockPaystackProvider.verifyWebhookSignature).toHaveBeenCalledWith(
+        'valid-signature',
+        rawBody,
+      );
     });
 
     it('should return received true on valid Flutterwave webhook', async () => {

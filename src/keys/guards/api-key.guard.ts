@@ -1,4 +1,4 @@
-import { Injectable, CanActivate, ExecutionContext, UnauthorizedException, HttpException, HttpStatus, ForbiddenException } from '@nestjs/common';
+import { Injectable, CanActivate, ExecutionContext, UnauthorizedException, HttpException, HttpStatus } from '@nestjs/common';
 import { KeysService } from '../keys.service';
 import { RedisService } from '../../common/redis.service';
 
@@ -18,7 +18,7 @@ export class ApiKeyGuard implements CanActivate {
     const request = context.switchToHttp().getRequest();
     const apiKey = request.headers['x-api-key'];
 
-    if (!apiKey) {
+    if (!apiKey || typeof apiKey !== 'string') {
       throw new UnauthorizedException('API key required. Pass it in the x-api-key header.');
     }
 
@@ -28,14 +28,12 @@ export class ApiKeyGuard implements CanActivate {
       throw new UnauthorizedException('Invalid or revoked API key');
     }
 
-    // Enforce test key restrictions
-    if (key.environment === 'TEST' && process.env.NODE_ENV === 'production') {
-      const isTestEndpoint = request.url.includes('?provider=') || true;
-      // Test keys work everywhere but flag the environment
+    if (!key.developer?.isVerified) {
+      throw new UnauthorizedException('Account is inactive or unverified');
     }
 
     const now = new Date();
-    const quotaKey = `quota:usage:${key.id}:${now.getFullYear()}:${now.getMonth() + 1}`;
+    const quotaKey = `quota:usage:${key.id}:${now.getUTCFullYear()}:${now.getUTCMonth() + 1}`;
     const secondsUntilMonthEnd = this.getSecondsUntilMonthEnd(now);
 
     const count = await this.redis.increment(quotaKey, secondsUntilMonthEnd);
@@ -67,7 +65,7 @@ export class ApiKeyGuard implements CanActivate {
   }
 
   private getSecondsUntilMonthEnd(now: Date): number {
-    const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    return Math.floor((endOfMonth.getTime() - now.getTime()) / 1000);
+    const endOfMonthUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+    return Math.max(1, Math.floor((endOfMonthUtc - now.getTime()) / 1000));
   }
 }

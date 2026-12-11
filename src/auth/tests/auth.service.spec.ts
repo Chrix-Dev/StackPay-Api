@@ -54,7 +54,9 @@ describe('AuthService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('should create a developer and return verifyToken', async () => {
+    it('should create a developer and return verifyToken in non-production', async () => {
+      const prevEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'test';
       mockPrisma.developer.findUnique.mockResolvedValue(null);
       mockPrisma.developer.create.mockResolvedValue({
         id: '1',
@@ -63,15 +65,42 @@ describe('AuthService', () => {
       });
 
       const result = await authService.register({
-        email: 'new@test.com',
+        email: '  New@Test.com  ',
         password: 'password123',
         firstName: 'Chris',
         lastName: 'Test',
       });
 
+      process.env.NODE_ENV = prevEnv;
       expect(result.message).toBe('Registration successful. Please verify your email.');
       expect(result.verifyToken).toBeDefined();
-      expect(mockPrisma.developer.create).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.developer.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ email: 'new@test.com' }),
+        }),
+      );
+    });
+
+    it('should omit verifyToken from response in production', async () => {
+      const prevEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'production';
+      mockPrisma.developer.findUnique.mockResolvedValue(null);
+      mockPrisma.developer.create.mockResolvedValue({
+        id: '1',
+        email: 'prod@test.com',
+        verifyToken: 'secret-token',
+      });
+
+      const result = await authService.register({
+        email: 'prod@test.com',
+        password: 'password123',
+        firstName: 'Chris',
+        lastName: 'Test',
+      });
+
+      process.env.NODE_ENV = prevEnv;
+      expect(result.message).toBe('Registration successful. Please verify your email.');
+      expect(result.verifyToken).toBeUndefined();
     });
   });
 
@@ -165,25 +194,33 @@ describe('AuthService', () => {
     );
   });
 
-  it('should throw if refresh token is revoked', async () => {
+  it('should throw and revoke all user tokens if refresh token is already revoked', async () => {
     mockPrisma.refreshToken.findUnique.mockResolvedValue({
       id: 'rt1',
+      developerId: 'd1',
       revoked: true,
       expiresAt: new Date(Date.now() + 10000),
-      developer: { id: 'd1', email: 'chris@test.com' },
+      developer: { id: 'd1', email: 'chris@test.com', isVerified: true },
     });
+    mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 2 });
 
     await expect(authService.refresh('some-token')).rejects.toThrow(
       UnauthorizedException,
     );
+
+    expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { developerId: 'd1', revoked: false },
+      data: { revoked: true },
+    });
   });
 
   it('should throw if refresh token is expired', async () => {
     mockPrisma.refreshToken.findUnique.mockResolvedValue({
       id: 'rt1',
+      developerId: 'd1',
       revoked: false,
       expiresAt: new Date(Date.now() - 10000),
-      developer: { id: 'd1', email: 'chris@test.com' },
+      developer: { id: 'd1', email: 'chris@test.com', isVerified: true },
     });
 
     await expect(authService.refresh('some-token')).rejects.toThrow(
@@ -191,25 +228,60 @@ describe('AuthService', () => {
     );
   });
 
+  it('should throw if developer account is deactivated', async () => {
+    mockPrisma.refreshToken.findUnique.mockResolvedValue({
+      id: 'rt1',
+      developerId: 'd1',
+      revoked: false,
+      expiresAt: new Date(Date.now() + 100000),
+      developer: { id: 'd1', email: 'chris@test.com', isVerified: false },
+    });
+
+    await expect(authService.refresh('some-token')).rejects.toThrow(
+      UnauthorizedException,
+    );
+  });
+
+  it('should throw and revoke all tokens on concurrent refresh race', async () => {
+    mockPrisma.refreshToken.findUnique.mockResolvedValue({
+      id: 'rt1',
+      developerId: 'd1',
+      revoked: false,
+      expiresAt: new Date(Date.now() + 100000),
+      developer: { id: 'd1', email: 'chris@test.com', isVerified: true },
+    });
+    mockPrisma.refreshToken.updateMany
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 1 });
+
+    await expect(authService.refresh('raced-token')).rejects.toThrow(
+      UnauthorizedException,
+    );
+    expect(mockPrisma.refreshToken.updateMany).toHaveBeenLastCalledWith({
+      where: { developerId: 'd1', revoked: false },
+      data: { revoked: true },
+    });
+  });
+
   it('should return new token pair on valid refresh token', async () => {
     mockPrisma.refreshToken.findUnique.mockResolvedValue({
       id: 'rt1',
+      developerId: 'd1',
       revoked: false,
       expiresAt: new Date(Date.now() + 100000),
-      developer: { id: 'd1', email: 'chris@test.com' },
+      developer: { id: 'd1', email: 'chris@test.com', isVerified: true },
     });
-    mockPrisma.refreshToken.update.mockResolvedValue({});
+    mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.refreshToken.create.mockResolvedValue({});
 
     const result = await authService.refresh('valid-token');
 
     expect(result.accessToken).toBeDefined();
     expect(result.refreshToken).toBeDefined();
-    expect(mockPrisma.refreshToken.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: { revoked: true },
-      }),
-    );
+    expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { id: 'rt1', revoked: false },
+      data: { revoked: true },
+    });
   });
 });
 

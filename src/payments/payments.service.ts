@@ -59,18 +59,24 @@ export class PaymentsService {
     return provider.verifyPayment(reference);
   }
 
-  async handleWebhook(signature: string, payload: any, providerName?: string) {
-    const provider = providerName === 'flutterwave'
-      ? this.flutterwaveProvider
-      : this.paystackProvider;
+  async handleWebhook(
+    signature: string | undefined,
+    payload: any,
+    providerName?: string,
+    rawBody?: Buffer | string,
+  ) {
+    const provider =
+      providerName === 'flutterwave'
+        ? this.flutterwaveProvider
+        : this.paystackProvider;
 
-    const isValid = provider.verifyWebhookSignature(signature, payload);
+    const isValid = provider.verifyWebhookSignature(signature, rawBody);
 
     if (!isValid) {
       throw new BadRequestException('Invalid webhook signature');
     }
 
-    const { event, data } = payload;
+    const { event, data } = payload ?? {};
 
     this.logger.info({ event, provider: providerName ?? 'paystack' }, 'Webhook received');
 

@@ -53,6 +53,7 @@ export class KeysService {
       select: {
         id: true,
         name: true,
+        environment: true,
         isActive: true,
         createdAt: true,
       },
@@ -88,7 +89,12 @@ export class KeysService {
 
     for (const key of keys) {
       const match = await bcrypt.compare(rawKey, key.key);
-      if (match) return key;
+      if (match) {
+        if (key.developer?.isVerified === false) {
+          return null;
+        }
+        return key;
+      }
     }
 
     return null;
@@ -105,8 +111,8 @@ export class KeysService {
     }
 
     const now = new Date();
-    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const startOfDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 
     const [totalRequests, todayRequests, monthRequests, successRequests, lastLog] = await Promise.all([
       this.prisma.requestLog.count({ where: { apiKeyId: keyId } }),
@@ -144,7 +150,7 @@ export class KeysService {
     }
 
     const now = new Date();
-    const quotaKey = `quota:usage:${keyId}:${now.getFullYear()}:${now.getMonth() + 1}`;
+    const quotaKey = `quota:usage:${keyId}:${now.getUTCFullYear()}:${now.getUTCMonth() + 1}`;
     const used = await this.redis.getCount(quotaKey);
 
     const limits = { FREE: 1000, PRO: 10000 };
@@ -156,7 +162,7 @@ export class KeysService {
       limit,
       used,
       remaining: Math.max(0, limit - used),
-      resetsAt: new Date(now.getFullYear(), now.getMonth() + 1, 1),
+      resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)),
     };
   }
 }

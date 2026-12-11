@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, BadRequestException } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { firstValueFrom } from 'rxjs';
@@ -7,7 +7,10 @@ import {
   PaymentProvider,
   InitializePaymentData,
   PaymentResponse,
+  VerifiedPaymentResponse,
 } from './payment-provider.interface';
+
+const SAFE_REFERENCE_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 
 @Injectable()
 export class FlutterwaveProvider implements PaymentProvider {
@@ -26,7 +29,18 @@ export class FlutterwaveProvider implements PaymentProvider {
     };
   }
 
+  private assertValidReference(reference: string): void {
+    if (
+      !reference ||
+      !SAFE_REFERENCE_PATTERN.test(reference) ||
+      reference.includes('..')
+    ) {
+      throw new BadRequestException('Invalid payment reference format');
+    }
+  }
+
   async initializePayment(data: InitializePaymentData): Promise<PaymentResponse> {
+    this.assertValidReference(data.reference);
     this.logger.info({ reference: data.reference }, 'Initializing Flutterwave payment');
 
     const response = await firstValueFrom(
@@ -36,7 +50,9 @@ export class FlutterwaveProvider implements PaymentProvider {
           tx_ref: data.reference,
           amount: data.amount,
           currency: data.currency,
-          redirect_url: 'https://stackpay-api.onrender.com/api/v1/payments/callback',
+          redirect_url:
+            process.env.FLUTTERWAVE_REDIRECT_URL ??
+            `${process.env.APP_URL ?? 'http://localhost:3000'}/payments/callback`,
           customer: {
             email: data.email,
           },
@@ -53,39 +69,45 @@ export class FlutterwaveProvider implements PaymentProvider {
       reference: data.reference,
       paymentUrl: response.data.data.link,
       status: 'pending',
-      raw: response.data,
     };
   }
 
-  async verifyPayment(reference: string): Promise<any> {
+  async verifyPayment(reference: string): Promise<VerifiedPaymentResponse> {
+    this.assertValidReference(reference);
     this.logger.info({ reference }, 'Verifying Flutterwave payment');
 
+    const encodedRef = encodeURIComponent(reference);
     const response = await firstValueFrom(
       this.http.get(
-        `${this.baseUrl}/transactions/verify_by_reference?tx_ref=${reference}`,
+        `${this.baseUrl}/transactions/verify_by_reference?tx_ref=${encodedRef}`,
         { headers: this.headers },
       ),
     );
 
-    const tx = response.data.data;
+    const tx = response.data?.data;
 
     return {
       provider: 'flutterwave',
       reference,
-      status: tx.status,
-      amount: tx.amount,
-      currency: tx.currency,
-      raw: response.data,
+      status: tx?.status ?? 'unknown',
+      amount: typeof tx?.amount === 'number' ? tx.amount : 0,
+      currency: tx?.currency ?? 'NGN',
     };
   }
 
-  verifyWebhookSignature(signature: string, payload: any): boolean {
-    const secretHash = process.env.FLUTTERWAVE_SECRET_KEY!;
-    const hash = crypto
-      .createHmac('sha256', secretHash)
-      .update(JSON.stringify(payload))
-      .digest('hex');
+  verifyWebhookSignature(signature: string | undefined): boolean {
+    const expectedHash = process.env.FLUTTERWAVE_WEBHOOK_HASH;
+    if (!expectedHash || !signature) {
+      return false;
+    }
 
-    return hash === signature;
+    const expectedBuf = Buffer.from(expectedHash, 'utf8');
+    const providedBuf = Buffer.from(signature, 'utf8');
+
+    if (expectedBuf.length !== providedBuf.length) {
+      return false;
+    }
+
+    return crypto.timingSafeEqual(expectedBuf, providedBuf);
   }
 }

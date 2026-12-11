@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Plan } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogService } from '../common/audit-log.service';
 
@@ -164,18 +165,18 @@ export class AdminService {
     });
   }
 
-  async upgradePlan(developerId: string, plan: string) {
-  const developer = await this.prisma.developer.findUnique({
-    where: { id: developerId },
-  });
+  async upgradePlan(developerId: string, plan: Plan) {
+    const developer = await this.prisma.developer.findUnique({
+      where: { id: developerId },
+    });
 
-  if (!developer) throw new NotFoundException('Developer not found');
+    if (!developer) throw new NotFoundException('Developer not found');
 
-  await this.prisma.developer.update({
-    where: { id: developerId },
-    data: { plan: plan as any },
-  });
+    await this.prisma.developer.update({
+      where: { id: developerId },
+      data: { plan },
+    });
 
-  return { message: `Developer plan updated to ${plan}` };
-}
+    return { message: `Developer plan updated to ${plan}` };
+  }
 }

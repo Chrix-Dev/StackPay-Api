@@ -5,10 +5,16 @@ import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
 import { PaystackProvider } from './providers/paystack.provider';
 import { FlutterwaveProvider } from './providers/flutterwave.provider';
+import { LegacyPaymentsProxyGuard } from './guards/legacy-payments-proxy.guard';
 
 @Module({
   imports: [HttpModule, KeysModule],
   controllers: [PaymentsController],
-  providers: [PaymentsService, PaystackProvider, FlutterwaveProvider],
+  providers: [
+    PaymentsService,
+    PaystackProvider,
+    FlutterwaveProvider,
+    LegacyPaymentsProxyGuard,
+  ],
 })
 export class PaymentsModule {}

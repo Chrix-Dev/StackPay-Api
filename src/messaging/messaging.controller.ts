@@ -2,13 +2,14 @@ import { Controller, Post, Body, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { CombinedAuthGuard } from '../common/guards/combined-auth.guard';
+import { LegacyModuleGuard } from '../common/guards/legacy-module.guard';
 import { MessagingService } from './messaging.service';
 import { SendOtpDto } from './dto/send-otp.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 
 @ApiTags('Messaging')
 @ApiBearerAuth()
-@UseGuards(CombinedAuthGuard)
+@UseGuards(LegacyModuleGuard, CombinedAuthGuard)
 @Controller('api/v1/messaging')
 export class MessagingController {
   constructor(private messagingService: MessagingService) {}

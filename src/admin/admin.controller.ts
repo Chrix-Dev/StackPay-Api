@@ -4,6 +4,7 @@ import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from './admin.service';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { AdminOnly } from '../common/decorators/roles.decorator';
+import { UpgradePlanDto } from './dto/upgrade-plan.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -49,7 +50,7 @@ export class AdminController {
   }
 
   @Patch('developers/:id/plan')
-  upgradePlan(@Param('id') id: string, @Body() body: { plan: string }) {
-    return this.adminService.upgradePlan(id, body.plan);
-}
+  upgradePlan(@Param('id') id: string, @Body() dto: UpgradePlanDto) {
+    return this.adminService.upgradePlan(id, dto.plan);
+  }
 }

@@ -43,8 +43,9 @@ private async issueTokens(developerId: string, email: string) {
 }
 
   async register(dto: RegisterDto) {
+    const email = dto.email.trim().toLowerCase();
     const exists = await this.prisma.developer.findUnique({
-      where: { email: dto.email },
+      where: { email },
     });
 
     if (exists) throw new BadRequestException('Email already registered');
@@ -52,25 +53,26 @@ private async issueTokens(developerId: string, email: string) {
     const hashed = await bcrypt.hash(dto.password, 10);
     const verifyToken = crypto.randomUUID();
 
-    const developer = await this.prisma.developer.create({
+    await this.prisma.developer.create({
       data: {
-        email: dto.email,
+        email,
         password: hashed,
-        firstName: dto.firstName,
-        lastName: dto.lastName,
+        firstName: dto.firstName.trim(),
+        lastName: dto.lastName.trim(),
         verifyToken,
       },
     });
 
     return {
       message: 'Registration successful. Please verify your email.',
-      verifyToken,
+      ...(process.env.NODE_ENV !== 'production' ? { verifyToken } : {}),
     };
   }
 
   async login(dto: LoginDto) {
+    const email = dto.email.trim().toLowerCase();
     const developer = await this.prisma.developer.findUnique({
-      where: { email: dto.email },
+      where: { email },
     });
 
     if (!developer) throw new UnauthorizedException('Invalid credentials');
@@ -127,34 +129,55 @@ private async issueTokens(developerId: string, email: string) {
   }
   
   async refresh(refreshToken: string) {
-  const tokenHash = this.hashToken(refreshToken);
+    const tokenHash = this.hashToken(refreshToken);
 
-  const storedToken = await this.prisma.refreshToken.findUnique({
-    where: { tokenHash },
-    include: { developer: true },
-  });
+    const storedToken = await this.prisma.refreshToken.findUnique({
+      where: { tokenHash },
+      include: { developer: true },
+    });
 
-  if (!storedToken) {
-    throw new UnauthorizedException('Invalid refresh token');
+    if (!storedToken) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    if (storedToken.revoked) {
+      // Reuse of an already-revoked token signals compromise — revoke all active tokens for this user
+      await this.prisma.refreshToken.updateMany({
+        where: { developerId: storedToken.developerId, revoked: false },
+        data: { revoked: true },
+      });
+      throw new UnauthorizedException('Refresh token has been revoked');
+    }
+
+    if (storedToken.expiresAt < new Date()) {
+      throw new UnauthorizedException('Refresh token expired');
+    }
+
+    if (!storedToken.developer?.isVerified) {
+      throw new UnauthorizedException('Account is inactive or unverified');
+    }
+
+    // Atomic single-use revocation prevents concurrent refresh race conditions
+    const revokedResult = await this.prisma.refreshToken.updateMany({
+      where: { id: storedToken.id, revoked: false },
+      data: { revoked: true },
+    });
+
+    if (revokedResult.count !== 1) {
+      await this.prisma.refreshToken.updateMany({
+        where: { developerId: storedToken.developerId, revoked: false },
+        data: { revoked: true },
+      });
+      throw new UnauthorizedException('Refresh token has been revoked');
+    }
+
+    const tokens = await this.issueTokens(
+      storedToken.developer.id,
+      storedToken.developer.email,
+    );
+
+    return tokens;
   }
-
-  if (storedToken.revoked) {
-    throw new UnauthorizedException('Refresh token has been revoked');
-  }
-
-  if (storedToken.expiresAt < new Date()) {
-    throw new UnauthorizedException('Refresh token expired');
-  }
-
-  await this.prisma.refreshToken.update({
-    where: { id: storedToken.id },
-    data: { revoked: true },
-  });
-
-  const tokens = await this.issueTokens(storedToken.developer.id, storedToken.developer.email);
-
-  return tokens;
-}
 
 async logout(refreshToken: string) {
   const tokenHash = this.hashToken(refreshToken);

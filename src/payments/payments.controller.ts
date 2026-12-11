@@ -1,6 +1,20 @@
-import { Controller, Post, Get, Body, Param, Query, UseGuards, Req, Headers as NestHeaders, HttpCode } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Get,
+  Body,
+  Param,
+  Query,
+  UseGuards,
+  Req,
+  Headers as NestHeaders,
+  HttpCode,
+  type RawBodyRequest,
+} from '@nestjs/common';
+import type { Request } from 'express';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { CombinedAuthGuard } from '../common/guards/combined-auth.guard';
+import { LegacyPaymentsProxyGuard } from './guards/legacy-payments-proxy.guard';
 import { PaymentsService } from './payments.service';
 import { InitializePaymentDto, PaymentProviderEnum } from './dto/initialize-payment.dto';
 
@@ -11,14 +25,18 @@ export class PaymentsController {
 
   @Post('initialize')
   @ApiBearerAuth()
-  @UseGuards(CombinedAuthGuard)
+  @UseGuards(LegacyPaymentsProxyGuard, CombinedAuthGuard)
   initializePayment(@Req() req: any, @Body() dto: InitializePaymentDto) {
-    return this.paymentsService.initializePayment(req.user.id, dto, req.user.keyEvironment);
+    return this.paymentsService.initializePayment(
+      req.user.id,
+      dto,
+      req.user.keyEnvironment,
+    );
   }
 
   @Get('verify/:reference')
   @ApiBearerAuth()
-  @UseGuards(CombinedAuthGuard)
+  @UseGuards(LegacyPaymentsProxyGuard, CombinedAuthGuard)
   verifyPayment(
     @Param('reference') reference: string,
     @Query('provider') provider?: PaymentProviderEnum,
@@ -29,22 +47,28 @@ export class PaymentsController {
   @Post('webhook')
   @HttpCode(200)
   handleWebhook(
-    @NestHeaders('x-paystack-signature') paystackSig: string,
-    @NestHeaders('verif-hash') flutterwaveSig: string,
-    @Query('provider') provider: string,
+    @Req() req: RawBodyRequest<Request>,
+    @NestHeaders('x-paystack-signature') paystackSig: string | undefined,
+    @NestHeaders('verif-hash') flutterwaveSig: string | undefined,
+    @Query('provider') provider: string | undefined,
     @Body() payload: any,
   ) {
     const signature = provider === 'flutterwave' ? flutterwaveSig : paystackSig;
-    return this.paymentsService.handleWebhook(signature, payload, provider);
+    return this.paymentsService.handleWebhook(
+      signature,
+      payload,
+      provider,
+      req.rawBody,
+    );
   }
 
   @Get('providers')
   getProviders() {
-  return {
-    providers: [
-      { name: 'paystack', default: true, description: 'Paystack payment gateway' },
-      { name: 'flutterwave', default: false, description: 'Flutterwave payment gateway' },
-    ],
-  };
-}
+    return {
+      providers: [
+        { name: 'paystack', default: true, description: 'Paystack payment gateway' },
+        { name: 'flutterwave', default: false, description: 'Flutterwave payment gateway' },
+      ],
+    };
+  }
 }

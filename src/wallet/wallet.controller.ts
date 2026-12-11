@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { CombinedAuthGuard } from '../common/guards/combined-auth.guard';
+import { LegacyModuleGuard } from '../common/guards/legacy-module.guard';
 import { WalletService } from './wallet.service';
 import { FundWalletDto } from './dto/fund-wallet.dto';
 import { TransferWalletDto } from './dto/transfer-wallet.dto';
@@ -18,7 +19,7 @@ class SetPinDto {
 
 @ApiTags('Wallet')
 @ApiBearerAuth()
-@UseGuards(CombinedAuthGuard)
+@UseGuards(LegacyModuleGuard, CombinedAuthGuard)
 @Controller('api/v1/wallet')
 export class WalletController {
   constructor(private walletService: WalletService) {}

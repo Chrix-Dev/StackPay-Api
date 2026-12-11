@@ -1,4 +1,4 @@
-import { IsEmail, IsNumber, IsString, IsOptional, IsEnum } from 'class-validator';
+import { IsEmail, IsNumber, IsPositive, IsString, IsOptional, IsEnum } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 
@@ -14,6 +14,7 @@ export class InitializePaymentDto {
 
   @ApiProperty({ example: 5000 })
   @IsNumber()
+  @IsPositive()
   amount!: number;
 
   @ApiProperty({ example: 'NGN', required: false })

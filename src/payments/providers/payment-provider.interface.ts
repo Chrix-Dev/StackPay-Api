@@ -11,11 +11,18 @@ export interface PaymentResponse {
   reference: string;
   paymentUrl: string;
   status: string;
-  raw: any;
+}
+
+export interface VerifiedPaymentResponse {
+  provider: string;
+  reference: string;
+  status: string;
+  amount: number;
+  currency: string;
 }
 
 export interface PaymentProvider {
   initializePayment(data: InitializePaymentData): Promise<PaymentResponse>;
-  verifyPayment(reference: string): Promise<any>;
-  verifyWebhookSignature(signature: string, payload: any): boolean;
+  verifyPayment(reference: string): Promise<VerifiedPaymentResponse>;
+  verifyWebhookSignature(signature: string | undefined, rawBody?: Buffer | string): boolean;
 }

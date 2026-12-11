@@ -6,12 +6,11 @@ import { PrismaService } from '../src/prisma/prisma.service';
 
 jest.setTimeout(30000);
 
-describe('StackPay E2E', () => {
+describe('StackPay E2E (Phase 0 Security Containment)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let accessToken: string;
   let refreshToken: string;
-  let walletId: string;
 
   const testEmail = `e2e_${Date.now()}@test.com`;
   const testPassword = 'password123';
@@ -21,8 +20,14 @@ describe('StackPay E2E', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
+    app = moduleFixture.createNestApplication({ rawBody: true });
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
+    );
     await app.init();
 
     prisma = moduleFixture.get<PrismaService>(PrismaService);
@@ -32,17 +37,17 @@ describe('StackPay E2E', () => {
     await prisma.requestLog.deleteMany({ where: { developer: { email: testEmail } } });
     await prisma.auditLog.deleteMany({ where: { developer: { email: testEmail } } });
     await prisma.refreshToken.deleteMany({ where: { developer: { email: testEmail } } });
-    await prisma.walletTransaction.deleteMany({
-      where: { wallet: { developer: { email: testEmail } } },
+    await prisma.webhookDelivery.deleteMany({
+      where: { webhook: { developer: { email: testEmail } } },
     });
-    await prisma.wallet.deleteMany({ where: { developer: { email: testEmail } } });
+    await prisma.webhook.deleteMany({ where: { developer: { email: testEmail } } });
     await prisma.apiKey.deleteMany({ where: { developer: { email: testEmail } } });
     await prisma.developer.deleteMany({ where: { email: testEmail } });
     await app.close();
   }, 30000);
 
   describe('Auth Flow', () => {
-    it('POST /api/v1/auth/register — should register successfully', async () => {
+    it('POST /api/v1/auth/register — should register and verify email', async () => {
       const res = await request(app.getHttpServer())
         .post('/api/v1/auth/register')
         .send({
@@ -55,10 +60,10 @@ describe('StackPay E2E', () => {
       expect(res.status).toBe(201);
       expect(res.body.verifyToken).toBeDefined();
 
-      const verifyToken = res.body.verifyToken;
-
-      await request(app.getHttpServer())
-        .post(`/api/v1/auth/verify-email/${verifyToken}`);
+      const verifyRes = await request(app.getHttpServer()).post(
+        `/api/v1/auth/verify-email/${res.body.verifyToken}`,
+      );
+      expect(verifyRes.status).toBe(201);
     });
 
     it('POST /api/v1/auth/login — should login and return tokens', async () => {
@@ -74,10 +79,12 @@ describe('StackPay E2E', () => {
       refreshToken = res.body.refreshToken;
     });
 
-    it('POST /api/v1/auth/refresh — should return new token pair', async () => {
+    it('POST /api/v1/auth/refresh — should rotate tokens and reject replayed refresh token', async () => {
+      const oldRefreshToken = refreshToken;
+
       const res = await request(app.getHttpServer())
         .post('/api/v1/auth/refresh')
-        .send({ refreshToken });
+        .send({ refreshToken: oldRefreshToken });
 
       expect(res.status).toBe(201);
       expect(res.body.accessToken).toBeDefined();
@@ -85,6 +92,12 @@ describe('StackPay E2E', () => {
 
       accessToken = res.body.accessToken;
       refreshToken = res.body.refreshToken;
+
+      // Replaying revoked refresh token must fail
+      const replayRes = await request(app.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .send({ refreshToken: oldRefreshToken });
+      expect(replayRes.status).toBe(401);
     });
 
     it('GET /api/v1/auth/me — should return current developer', async () => {
@@ -97,64 +110,65 @@ describe('StackPay E2E', () => {
     });
   });
 
-  describe('Wallet Flow', () => {
-    it('GET /api/v1/wallet/me — should return or create wallet', async () => {
+  describe('Security Containment & RBAC', () => {
+    it('GET /api/v1/admin/dashboard — should reject regular USER with 403 Forbidden', async () => {
       const res = await request(app.getHttpServer())
-        .get('/api/v1/wallet/me')
+        .get('/api/v1/admin/dashboard')
         .set('Authorization', `Bearer ${accessToken}`);
 
-      expect(res.status).toBe(200);
-      expect(res.body.balance).toBeDefined();
-      walletId = res.body.id;
+      expect(res.status).toBe(403);
     });
 
-    it('POST /api/v1/wallet/pin — should set PIN', async () => {
+    it('GET /api/v1/admin/developers — should reject regular USER with 403 Forbidden', async () => {
       const res = await request(app.getHttpServer())
-        .post('/api/v1/wallet/pin')
-        .set('Authorization', `Bearer ${accessToken}`)
-        .send({ pin: '1234' });
-
-      expect(res.status).toBe(201);
-      expect(res.body.message).toBe('PIN set successfully');
-    });
-
-    it('POST /api/v1/wallet/fund — should fund wallet', async () => {
-      const res = await request(app.getHttpServer())
-        .post('/api/v1/wallet/fund')
-        .set('Authorization', `Bearer ${accessToken}`)
-        .send({ amount: 10000 });
-
-      expect(res.status).toBe(201);
-      expect(res.body.message).toBe('Wallet funded');
-      expect(Number(res.body.transaction.amount)).toBe(10000);
-    });
-
-    it('GET /api/v1/wallet/transactions — should return transaction history', async () => {
-      const res = await request(app.getHttpServer())
-        .get('/api/v1/wallet/transactions')
+        .get('/api/v1/admin/developers')
         .set('Authorization', `Bearer ${accessToken}`);
 
-      expect(res.status).toBe(200);
-      expect(res.body.data).toBeDefined();
-      expect(res.body.meta).toBeDefined();
-      expect(res.body.data.length).toBeGreaterThan(0);
+      expect(res.status).toBe(403);
     });
 
-    it('POST /api/v1/wallet/fund — idempotency should return same transaction', async () => {
-      const idempotencyKey = `idem_${Date.now()}`;
+    it('Legacy modules (wallet, identity, messaging) should be disabled by default (404)', async () => {
+      const [walletRes, bvnRes, otpRes] = await Promise.all([
+        request(app.getHttpServer())
+          .get('/api/v1/wallet/me')
+          .set('Authorization', `Bearer ${accessToken}`),
+        request(app.getHttpServer())
+          .post('/api/v1/identity/bvn/verify')
+          .set('Authorization', `Bearer ${accessToken}`)
+          .send({ bvn: '12345678901' }),
+        request(app.getHttpServer())
+          .post('/api/v1/messaging/otp/send')
+          .set('Authorization', `Bearer ${accessToken}`)
+          .send({ recipient: '+2348012345678', channel: 'sms' }),
+      ]);
 
-      const first = await request(app.getHttpServer())
-        .post('/api/v1/wallet/fund')
+      expect(walletRes.status).toBe(404);
+      expect(bvnRes.status).toBe(404);
+      expect(otpRes.status).toBe(404);
+    });
+
+    it('Legacy payment proxy endpoints should be disabled by default (404)', async () => {
+      const [initRes, verifyRes] = await Promise.all([
+        request(app.getHttpServer())
+          .post('/api/v1/payments/initialize')
+          .set('Authorization', `Bearer ${accessToken}`)
+          .send({ email: testEmail, amount: 5000 }),
+        request(app.getHttpServer())
+          .get('/api/v1/payments/verify/..%2F..%2Fbalance')
+          .set('Authorization', `Bearer ${accessToken}`),
+      ]);
+
+      expect(initRes.status).toBe(404);
+      expect(verifyRes.status).toBe(404);
+    });
+
+    it('POST /api/v1/webhooks — should reject private/metadata SSRF URLs with 400', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/webhooks')
         .set('Authorization', `Bearer ${accessToken}`)
-        .send({ amount: 5000, idempotencyKey });
+        .send({ url: 'http://169.254.169.254/latest/meta-data' });
 
-      const second = await request(app.getHttpServer())
-        .post('/api/v1/wallet/fund')
-        .set('Authorization', `Bearer ${accessToken}`)
-        .send({ amount: 5000, idempotencyKey });
-
-      expect(first.body.transaction.id).toBe(second.body.transaction.id);
-      expect(second.body.message).toBe('Duplicate request');
+      expect(res.status).toBe(400);
     });
   });
 
@@ -169,58 +183,4 @@ describe('StackPay E2E', () => {
       expect(res.body.successRate).toBeDefined();
     });
   });
-
-  describe('Identity Flow', () => {
-  it('POST /api/v1/identity/bvn/verify — should return simulated BVN data', async () => {
-    const res = await request(app.getHttpServer())
-      .post('/api/v1/identity/bvn/verify')
-      .set('Authorization', `Bearer ${accessToken}`)
-      .send({ bvn: '12345678901' });
-
-    expect(res.status).toBe(201);
-    expect(res.body.verified).toBe(true);
-    expect(res.body.data.bvn).toBe('12345678901');
-  });
-
-  it('POST /api/v1/identity/nin/verify — should return simulated NIN data', async () => {
-    const res = await request(app.getHttpServer())
-      .post('/api/v1/identity/nin/verify')
-      .set('Authorization', `Bearer ${accessToken}`)
-      .send({ nin: '12345678901' });
-
-    expect(res.status).toBe(201);
-    expect(res.body.verified).toBe(true);
-    expect(res.body.data.nin).toBe('12345678901');
-  });
-});
-
-describe('Messaging Flow', () => {
-  it('POST /api/v1/messaging/otp/send — should send OTP and return code in dev mode', async () => {
-    const res = await request(app.getHttpServer())
-      .post('/api/v1/messaging/otp/send')
-      .set('Authorization', `Bearer ${accessToken}`)
-      .send({ recipient: '+2348012345678', channel: 'sms' });
-
-    expect(res.status).toBe(201);
-    expect(res.body.message).toContain('OTP sent');
-    expect(res.body.otp).toBeDefined();
-  });
-
-  it('POST /api/v1/messaging/otp/verify — should verify OTP successfully', async () => {
-    const sendRes = await request(app.getHttpServer())
-      .post('/api/v1/messaging/otp/send')
-      .set('Authorization', `Bearer ${accessToken}`)
-      .send({ recipient: '+2348099999999', channel: 'sms' });
-
-    const otp = sendRes.body.otp;
-
-    const verifyRes = await request(app.getHttpServer())
-      .post('/api/v1/messaging/otp/verify')
-      .set('Authorization', `Bearer ${accessToken}`)
-      .send({ recipient: '+2348099999999', code: otp });
-
-    expect(verifyRes.status).toBe(201);
-    expect(verifyRes.body.message).toBe('OTP verified successfully');
-  });
-});
 });

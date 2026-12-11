@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import { BullModule } from '@nestjs/bull';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { LoggerModule } from 'nestjs-pino';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
@@ -15,15 +15,22 @@ import { WebhooksModule } from './webhooks/webhooks.module';
 import { WalletModule } from './wallet/wallet.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { AdminModule } from './admin/admin.module';
+import { validateEnv } from './common/env.validation';
+
+const legacyModules =
+  process.env.ENABLE_LEGACY_MODULES === 'true'
+    ? [MessagingModule, IdentityModule, WalletModule]
+    : [];
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
     LoggerModule.forRoot({
       pinoHttp: {
-        transport: process.env.NODE_ENV !== 'production'
-          ? { target: 'pino-pretty', options: { colorize: true, singleLine: true } }
-          : undefined,
+        transport:
+          process.env.NODE_ENV !== 'production'
+            ? { target: 'pino-pretty', options: { colorize: true, singleLine: true } }
+            : undefined,
         level: process.env.NODE_ENV !== 'production' ? 'debug' : 'info',
         autoLogging: true,
         serializers: {
@@ -36,22 +43,23 @@ import { AdminModule } from './admin/admin.module';
         },
       },
     }),
-    ThrottlerModule.forRoot([{ name: 'global', ttl: 60000, limit: 100 }]),
-    BullModule.forRoot({ redis: process.env.REDIS_URL! }),
+    ThrottlerModule.forRoot([{ name: 'default', ttl: 60000, limit: 100 }]),
+    BullModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        redis: config.get<string>('REDIS_URL') ?? 'redis://localhost:6379',
+      }),
+    }),
     CommonModule,
     PrismaModule,
     AuthModule,
     KeysModule,
     PaymentsModule,
-    MessagingModule,
-    IdentityModule,
     WebhooksModule,
-    WalletModule,
     DashboardModule,
     AdminModule,
+    ...legacyModules,
   ],
-  providers: [
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
-  ],
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}
