@@ -47,15 +47,22 @@ describe('Phase 0 containment guards, DTOs, and env validation', () => {
     expect((await validate(invalidDto)).length).toBeGreaterThan(0);
   });
 
-  it('validateEnv should enforce JWT_SECRET presence and length in production', () => {
+  it('validateEnv should enforce JWT_SECRET and CREDENTIAL_ENCRYPTION_KEY in production', () => {
     expect(() => validateEnv({ NODE_ENV: 'development' })).toThrow('JWT_SECRET');
     expect(() =>
       validateEnv({ NODE_ENV: 'production', JWT_SECRET: 'short-secret' }),
     ).toThrow('at least 32 characters');
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'production',
+        JWT_SECRET: 'a-very-strong-production-secret-key-32-plus-chars',
+      }),
+    ).toThrow('CREDENTIAL_ENCRYPTION_KEY');
     expect(
       validateEnv({
         NODE_ENV: 'production',
         JWT_SECRET: 'a-very-strong-production-secret-key-32-plus-chars',
+        CREDENTIAL_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
       }),
     ).toBeDefined();
   });

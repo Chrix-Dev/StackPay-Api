@@ -20,7 +20,7 @@ export class WebhooksService {
     return `whsec_${crypto.randomBytes(32).toString('hex')}`;
   }
 
-  async createWebhook(developerId: string, dto: CreateWebhookDto) {
+  async createWebhook(developerId: string, workspaceId: string, dto: CreateWebhookDto) {
     await assertSafeOutboundUrl(dto.url);
 
     const webhook = await this.prisma.webhook.create({
@@ -29,6 +29,7 @@ export class WebhooksService {
         description: dto.description,
         secret: this.generateSecret(),
         developerId,
+        workspaceId,
       },
     });
 
@@ -38,9 +39,9 @@ export class WebhooksService {
     };
   }
 
-  async listWebhooks(developerId: string) {
+  async listWebhooks(workspaceId: string) {
     return this.prisma.webhook.findMany({
-      where: { developerId },
+      where: { workspaceId },
       select: {
         id: true,
         url: true,
@@ -51,15 +52,12 @@ export class WebhooksService {
     });
   }
 
-  async deleteWebhook(developerId: string, webhookId: string) {
-    const webhook = await this.prisma.webhook.findUnique({
-      where: { id: webhookId },
+  async deleteWebhook(workspaceId: string, webhookId: string) {
+    const webhook = await this.prisma.webhook.findFirst({
+      where: { id: webhookId, workspaceId },
     });
 
     if (!webhook) throw new NotFoundException('Webhook not found');
-    if (webhook.developerId !== developerId) {
-      throw new ForbiddenException('This webhook does not belong to you');
-    }
 
     await this.prisma.$transaction([
       this.prisma.webhookDelivery.deleteMany({ where: { webhookId } }),
@@ -69,15 +67,12 @@ export class WebhooksService {
     return { message: 'Webhook deleted' };
   }
 
-  async getDeliveries(developerId: string, webhookId: string) {
-    const webhook = await this.prisma.webhook.findUnique({
-      where: { id: webhookId },
+  async getDeliveries(workspaceId: string, webhookId: string) {
+    const webhook = await this.prisma.webhook.findFirst({
+      where: { id: webhookId, workspaceId },
     });
 
     if (!webhook) throw new NotFoundException('Webhook not found');
-    if (webhook.developerId !== developerId) {
-      throw new ForbiddenException('This webhook does not belong to you');
-    }
 
     return this.prisma.webhookDelivery.findMany({
       where: { webhookId },
@@ -85,15 +80,12 @@ export class WebhooksService {
     });
   }
 
-  async testWebhook(developerId: string, webhookId: string) {
-    const webhook = await this.prisma.webhook.findUnique({
-      where: { id: webhookId },
+  async testWebhook(workspaceId: string, webhookId: string) {
+    const webhook = await this.prisma.webhook.findFirst({
+      where: { id: webhookId, workspaceId },
     });
 
     if (!webhook) throw new NotFoundException('Webhook not found');
-    if (webhook.developerId !== developerId) {
-      throw new ForbiddenException('This webhook does not belong to you');
-    }
 
     const payload = {
       event: 'test.event',
@@ -190,9 +182,9 @@ export class WebhooksService {
     return success;
   }
 
-  async emitEvent(developerId: string, event: string, data: any) {
+  async emitEvent(workspaceId: string, event: string, data: any) {
     const webhooks = await this.prisma.webhook.findMany({
-      where: { developerId, isActive: true },
+      where: { workspaceId, isActive: true },
       select: { id: true },
     });
 

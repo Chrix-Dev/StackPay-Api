@@ -4,9 +4,11 @@ import { RedisService } from '../../common/redis.service';
 
 @Injectable()
 export class ApiKeyGuard implements CanActivate {
-  private readonly PLAN_LIMITS = {
+  private readonly PLAN_LIMITS: Record<string, number> = {
     FREE: 1000,
     PRO: 10000,
+    STARTER: 10000,
+    GROWTH: 100000,
   };
 
   constructor(
@@ -33,18 +35,20 @@ export class ApiKeyGuard implements CanActivate {
     }
 
     const now = new Date();
-    const quotaKey = `quota:usage:${key.id}:${now.getUTCFullYear()}:${now.getUTCMonth() + 1}`;
+    const workspaceScope = key.workspaceId ?? 'legacy';
+    const quotaKey = `quota:usage:${workspaceScope}:${key.id}:${now.getUTCFullYear()}:${now.getUTCMonth() + 1}`;
     const secondsUntilMonthEnd = this.getSecondsUntilMonthEnd(now);
 
+    const plan = (key as any).workspace?.plan ?? key.developer.plan;
     const count = await this.redis.increment(quotaKey, secondsUntilMonthEnd);
-    const limit = this.PLAN_LIMITS[key.developer.plan] ?? this.PLAN_LIMITS.FREE;
+    const limit = this.PLAN_LIMITS[plan] ?? this.PLAN_LIMITS.FREE;
 
     if (count > limit) {
       throw new HttpException(
         {
           statusCode: 429,
           error: 'Quota Exceeded',
-          message: `Monthly request limit of ${limit} reached. Upgrade to PRO for higher limits.`,
+          message: `Monthly request limit of ${limit} reached. Upgrade your plan for higher limits.`,
           currentUsage: count,
           limit,
         },
@@ -57,7 +61,9 @@ export class ApiKeyGuard implements CanActivate {
       email: key.developer.email,
       role: key.developer.role,
       apiKeyId: key.id,
-      plan: key.developer.plan,
+      workspaceId: key.workspaceId ?? undefined,
+      scopes: key.scopes ?? [],
+      plan,
       keyEnvironment: key.environment,
     };
 

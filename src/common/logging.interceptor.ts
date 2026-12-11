@@ -31,6 +31,7 @@ export class LoggingInterceptor implements NestInterceptor {
           statusCode,
           duration,
           developerId: user.id,
+          workspaceId: request.workspace?.id ?? user.workspaceId ?? null,
           apiKeyId: user.apiKeyId ?? null,
         },
       })

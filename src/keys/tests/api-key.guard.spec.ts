@@ -77,10 +77,13 @@ describe('ApiKeyGuard', () => {
     await expect(guard.canActivate(ctx)).rejects.toThrow(HttpException);
   });
 
-  it('should attach user context and use UTC quota key for valid verified developer', async () => {
+  it('should attach workspace-scoped user context and use UTC quota key for valid verified developer', async () => {
     (mockKeysService.validateKey as jest.Mock).mockResolvedValue({
       id: 'k1',
+      workspaceId: 'ws-1',
+      scopes: ['outcomes:write', 'payments:read'],
       environment: 'LIVE',
+      workspace: { plan: 'STARTER' },
       developer: {
         id: 'd1',
         email: 'user@test.com',
@@ -99,12 +102,14 @@ describe('ApiKeyGuard', () => {
       email: 'user@test.com',
       role: 'USER',
       apiKeyId: 'k1',
-      plan: 'PRO',
+      workspaceId: 'ws-1',
+      scopes: ['outcomes:write', 'payments:read'],
+      plan: 'STARTER',
       keyEnvironment: 'LIVE',
     });
 
     const now = new Date();
-    const expectedKey = `quota:usage:k1:${now.getUTCFullYear()}:${now.getUTCMonth() + 1}`;
+    const expectedKey = `quota:usage:ws-1:k1:${now.getUTCFullYear()}:${now.getUTCMonth() + 1}`;
     expect(mockRedis.increment).toHaveBeenCalledWith(expectedKey, expect.any(Number));
   });
 });

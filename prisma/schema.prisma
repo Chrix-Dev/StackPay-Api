@@ -33,54 +33,121 @@ enum KeyEnvironment {
   LIVE
 }
 
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum WorkspacePlan {
+  FREE
+  STARTER
+  GROWTH
+}
+
 model Developer {
-  id            String   @id @default(uuid())
-  email         String   @unique
-  password      String
-  firstName     String
-  lastName      String
-  isVerified    Boolean  @default(false)
-  verifyToken   String?
-  role          Role     @default(USER)
-  wallet        Wallet?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id                     String    @id @default(uuid())
+  email                  String    @unique
+  password               String
+  firstName              String
+  lastName               String
+  isVerified             Boolean   @default(false)
+  verifyToken            String?
+  verifyTokenHash        String?
+  verifyTokenExpiresAt   DateTime?
+  passwordResetTokenHash String?
+  passwordResetExpiresAt DateTime?
+  role                   Role      @default(USER)
+  wallet                 Wallet?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
   apiKeys       ApiKey[]
   requestLogs   RequestLog[]
   webhooks      Webhook[]
   auditLogs     AuditLog[]
   refreshTokens RefreshToken[]
-  plan          Plan     @default(FREE)
+  memberships   WorkspaceMember[]
+  plan          Plan              @default(FREE)
+
+  @@index([verifyTokenHash])
+  @@index([passwordResetTokenHash])
 }
 
-model ApiKey {
-  id          String   @id @default(uuid())
-  key         String   @unique
-  name        String
-  isActive    Boolean  @default(true)
-  environment KeyEnvironment @default(TEST)
-  createdAt   DateTime @default(now())
+model Workspace {
+  id        String        @id @default(uuid())
+  name      String
+  slug      String        @unique
+  plan      WorkspacePlan @default(FREE)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
 
-  developerId String
-  developer   Developer @relation(fields: [developerId], references: [id])
-
+  members     WorkspaceMember[]
+  apiKeys     ApiKey[]
+  webhooks    Webhook[]
+  auditLogs   AuditLog[]
   requestLogs RequestLog[]
 }
 
-model RequestLog {
-  id          String   @id @default(uuid())
-  method      String
-  path        String
-  statusCode  Int
-  duration    Int
-  createdAt   DateTime @default(now())
+model WorkspaceMember {
+  id          String        @id @default(uuid())
+  workspaceId String
+  developerId String
+  role        WorkspaceRole @default(MEMBER)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  developer Developer @relation(fields: [developerId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, developerId])
+  @@index([developerId])
+}
+
+model ApiKey {
+  id          String         @id @default(uuid())
+  key         String         @unique
+  keyPrefix   String?
+  name        String
+  isActive    Boolean        @default(true)
+  environment KeyEnvironment @default(TEST)
+  scopes      String[]       @default(["outcomes:write", "payments:read"])
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime       @default(now())
 
   developerId String
   developer   Developer @relation(fields: [developerId], references: [id])
 
-  apiKeyId    String?
-  apiKey      ApiKey?   @relation(fields: [apiKeyId], references: [id])
+  workspaceId String?
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  requestLogs RequestLog[]
+
+  @@index([workspaceId, isActive])
+  @@index([keyPrefix])
+}
+
+model RequestLog {
+  id         String   @id @default(uuid())
+  method     String
+  path       String
+  statusCode Int
+  duration   Int
+  createdAt  DateTime @default(now())
+
+  developerId String
+  developer   Developer @relation(fields: [developerId], references: [id])
+
+  workspaceId String?
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+
+  apiKeyId String?
+  apiKey   ApiKey? @relation(fields: [apiKeyId], references: [id])
+
+  @@index([workspaceId, createdAt])
+  @@index([developerId, createdAt])
+  @@index([apiKeyId, createdAt])
 }
 
 model Webhook {
@@ -94,71 +161,95 @@ model Webhook {
   developerId String
   developer   Developer @relation(fields: [developerId], references: [id])
 
-  deliveries  WebhookDelivery[]
+  workspaceId String?
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  deliveries WebhookDelivery[]
+
+  @@index([workspaceId, isActive])
 }
 
 model WebhookDelivery {
-  id          String   @id @default(uuid())
-  event       String
-  payload     Json
-  statusCode  Int?
-  success     Boolean  @default(false)
-  attempts    Int      @default(0)
-  createdAt   DateTime @default(now())
+  id         String   @id @default(uuid())
+  event      String
+  payload    Json
+  statusCode Int?
+  success    Boolean  @default(false)
+  attempts   Int      @default(0)
+  createdAt  DateTime @default(now())
 
-  webhookId   String
-  webhook     Webhook  @relation(fields: [webhookId], references: [id])
+  webhookId String
+  webhook   Webhook @relation(fields: [webhookId], references: [id])
+
+  @@index([webhookId, createdAt])
 }
 
 model Wallet {
-  id          String   @id @default(uuid())
-  balance     Decimal  @default(0) @db.Decimal(20, 2)
-  pin         String?
-  isLocked    Boolean  @default(false)
-  lockReason  String?
-  failedPinAttempts Int @default(0)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id                String   @id @default(uuid())
+  balance           Decimal  @default(0) @db.Decimal(20, 2)
+  pin               String?
+  isLocked          Boolean  @default(false)
+  lockReason        String?
+  failedPinAttempts Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
-  developerId String   @unique
+  developerId String    @unique
   developer   Developer @relation(fields: [developerId], references: [id])
 
   transactions WalletTransaction[]
 }
 
 model WalletTransaction {
-  id              String   @id @default(uuid())
-  type            TransactionType
-  status          TransactionStatus @default(SUCCESS)
-  amount          Decimal  @db.Decimal(20, 2)
-  balanceBefore   Decimal  @db.Decimal(20, 2)
-  balanceAfter    Decimal  @db.Decimal(20, 2)
-  reference       String   @unique
-  idempotencyKey  String?  @unique
-  description     String?
-  createdAt       DateTime @default(now())
+  id             String            @id @default(uuid())
+  type           TransactionType
+  status         TransactionStatus @default(SUCCESS)
+  amount         Decimal           @db.Decimal(20, 2)
+  balanceBefore  Decimal           @db.Decimal(20, 2)
+  balanceAfter   Decimal           @db.Decimal(20, 2)
+  reference      String            @unique
+  idempotencyKey String?           @unique
+  description    String?
+  createdAt      DateTime          @default(now())
 
-  walletId        String
-  wallet          Wallet   @relation(fields: [walletId], references: [id])
+  walletId String
+  wallet   Wallet @relation(fields: [walletId], references: [id])
+
+  @@index([walletId, createdAt])
 }
 
 model AuditLog {
-  id          String   @id @default(uuid())
-  action      String
-  metadata    Json?
-  createdAt   DateTime @default(now())
+  id           String   @id @default(uuid())
+  action       String
+  resourceType String?
+  resourceId   String?
+  ipAddress    String?
+  metadata     Json?
+  createdAt    DateTime @default(now())
 
   developerId String
   developer   Developer @relation(fields: [developerId], references: [id])
+
+  workspaceId String?
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+  @@index([developerId, createdAt])
 }
 
 model RefreshToken {
-  id          String   @id @default(uuid())
-  tokenHash   String   @unique
-  expiresAt   DateTime
-  revoked     Boolean  @default(false)
-  createdAt   DateTime @default(now())
+  id        String   @id @default(uuid())
+  tokenHash String   @unique
+  familyId  String   @default(uuid())
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now())
 
   developerId String
   developer   Developer @relation(fields: [developerId], references: [id])
+
+  @@index([developerId, revoked])
+  @@index([familyId])
 }

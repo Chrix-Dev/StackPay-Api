@@ -15,6 +15,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
 import { WalletModule } from './wallet/wallet.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { AdminModule } from './admin/admin.module';
+import { WorkspacesModule } from './workspaces/workspaces.module';
 import { validateEnv } from './common/env.validation';
 
 const legacyModules =
@@ -52,6 +53,7 @@ const legacyModules =
     }),
     CommonModule,
     PrismaModule,
+    WorkspacesModule,
     AuthModule,
     KeysModule,
     PaymentsModule,
