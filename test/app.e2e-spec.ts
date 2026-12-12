@@ -520,4 +520,28 @@ describe('StackPay E2E (Phase 0 & Phase 1 Multi-Tenant Foundations)', () => {
       expect(deliveriesRes.body.some((d: any) => d.recipient === 'ops@tenant-a.ng')).toBe(true);
     });
   });
+
+  describe('Phase 5 Observability & Safe Manual Recovery Isolation', () => {
+    it('serves /health and /ready with live PostgreSQL and Redis checks', async () => {
+      const [healthRes, readyRes] = await Promise.all([
+        request(app.getHttpServer()).get('/health'),
+        request(app.getHttpServer()).get('/ready'),
+      ]);
+
+      expect(healthRes.status).toBe(200);
+      expect(healthRes.body.status).toBe('ok');
+      expect(readyRes.status).toBe(200);
+      expect(readyRes.body.status).toBe('ready');
+      expect(readyRes.body.checks).toEqual({ database: 'ok', redis: 'ok' });
+    });
+
+    it('isolates incident recovery endpoints across workspaces (404)', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/api/v1/incidents/${incidentAId}/recovery`)
+        .set('Authorization', `Bearer ${tokenB}`)
+        .set('x-workspace-id', workspaceBId);
+
+      expect(res.status).toBe(404);
+    });
+  });
 });

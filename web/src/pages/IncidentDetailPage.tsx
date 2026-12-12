@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CheckCircle2, Clock, Search } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock, Search, ShieldAlert } from 'lucide-react';
 import { apiRequest, ApiError } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import { formatMinorCurrency, formatUtcTimestamp } from '../lib/format';
 import { StatusBadge } from '../components/StatusBadge';
 import { ErrorBanner, LoadingState, SuccessBanner } from '../components/States';
@@ -40,9 +41,14 @@ interface IncidentDetail {
 
 export function IncidentDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const { activeWorkspace } = useAuth();
+  const isAdmin =
+    activeWorkspace?.role === 'OWNER' || activeWorkspace?.role === 'ADMIN';
   const queryClient = useQueryClient();
   const [resolutionNote, setResolutionNote] = useState('');
   const [snoozeHours, setSnoozeHours] = useState('2');
+  const [selectedWebhookId, setSelectedWebhookId] = useState('');
+  const [recoveryReason, setRecoveryReason] = useState('');
   const [feedback, setFeedback] = useState<{ ok?: string; err?: string }>({});
 
   const { data, isLoading, error, refetch } = useQuery({
@@ -51,11 +57,60 @@ export function IncidentDetailPage() {
     enabled: Boolean(id),
   });
 
+  const { data: webhooks } = useQuery({
+    queryKey: ['webhooks', activeWorkspace?.id],
+    queryFn: () =>
+      apiRequest<Array<{ id: string; url: string; description: string | null; isActive: boolean }>>(
+        '/api/v1/webhooks',
+      ),
+    enabled: Boolean(activeWorkspace?.id && isAdmin),
+  });
+
+  const { data: recoveryHistory } = useQuery({
+    queryKey: ['incident-recovery', id],
+    queryFn: () =>
+      apiRequest<
+        Array<{
+          id: string;
+          eventId: string;
+          status: string;
+          reason: string;
+          rejectionReason: string | null;
+          httpStatusCode: number | null;
+          createdAt: string;
+        }>
+      >(`/api/v1/incidents/${id}/recovery`),
+    enabled: Boolean(id),
+  });
+
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['incident-detail', id] });
+    void queryClient.invalidateQueries({ queryKey: ['incident-recovery', id] });
     void queryClient.invalidateQueries({ queryKey: ['incidents'] });
     void queryClient.invalidateQueries({ queryKey: ['incidents-summary'] });
   };
+
+  const recoveryMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ eventId: string; status: string }>(
+        `/api/v1/incidents/${id}/recovery`,
+        {
+          method: 'POST',
+          body: { webhookId: selectedWebhookId, reason: recoveryReason },
+        },
+      ),
+    onSuccess: (res) => {
+      setRecoveryReason('');
+      setFeedback({
+        ok: `Safe recovery ${res.status} (stable eventId: ${res.eventId}).`,
+      });
+      invalidate();
+    },
+    onError: (e) =>
+      setFeedback({
+        err: e instanceof ApiError ? e.message : 'Recovery check failed',
+      }),
+  });
 
   const investigateMutation = useMutation({
     mutationFn: () =>
@@ -249,6 +304,77 @@ export function IncidentDetailPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Safe Manual Recovery (OWNER / ADMIN only, strictly non-custodial) */}
+      {isAdmin && data.status !== 'RESOLVED' && data.paymentId && (
+        <section className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-6 shadow-sm">
+          <div className="flex items-start gap-3">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-indigo-600" />
+            <div className="flex-1">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Safe Manual Recovery Notification
+              </h2>
+              <p className="mt-1 text-xs text-slate-600">
+                Before dispatching, StackPay independently re-verifies this payment live with Paystack, confirms workspace ownership, blocks duplicate fulfilment, signs the payload with HMAC-SHA256 + a stable event ID, and records an immutable audit entry. StackPay never moves funds or modifies your database directly.
+              </p>
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                <select
+                  value={selectedWebhookId}
+                  onChange={(e) => setSelectedWebhookId(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="">Select merchant webhook endpoint...</option>
+                  {(webhooks ?? [])
+                    .filter((w) => w.isActive)
+                    .map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.description ? `${w.description} (${w.url})` : w.url}
+                      </option>
+                    ))}
+                </select>
+                <input
+                  value={recoveryReason}
+                  onChange={(e) => setRecoveryReason(e.target.value)}
+                  placeholder="Reason for manual recovery (min 5 chars)..."
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                />
+                <button
+                  onClick={() => recoveryMutation.mutate()}
+                  disabled={
+                    recoveryMutation.isPending ||
+                    !selectedWebhookId ||
+                    recoveryReason.trim().length < 5
+                  }
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  {recoveryMutation.isPending
+                    ? 'Verifying with Paystack...'
+                    : 'Verify & Dispatch Recovery Event'}
+                </button>
+              </div>
+              {recoveryHistory && recoveryHistory.length > 0 && (
+                <div className="mt-4 border-t border-indigo-100 pt-3">
+                  <div className="text-xs font-semibold text-slate-700">
+                    Recovery Attempt History
+                  </div>
+                  <ul className="mt-2 space-y-1.5 text-xs text-slate-600">
+                    {recoveryHistory.map((r) => (
+                      <li key={r.id} className="flex flex-wrap items-center gap-2">
+                        <StatusBadge value={r.status} />
+                        <span className="font-mono">{r.eventId}</span>
+                        {r.httpStatusCode && <span>HTTP {r.httpStatusCode}</span>}
+                        {r.rejectionReason && (
+                          <span className="text-rose-600">{r.rejectionReason}</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
       )}
 
       {/* Evidence + Timeline */}

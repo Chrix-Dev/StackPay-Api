@@ -22,6 +22,8 @@ import { IncidentsModule } from './incidents/incidents.module';
 import { ReconciliationModule } from './reconciliation/reconciliation.module';
 import { OutcomesModule } from './outcomes/outcomes.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { RecoveryModule } from './recovery/recovery.module';
+import { HealthModule } from './health/health.module';
 import { validateEnv } from './common/env.validation';
 
 const legacyModules =
@@ -59,12 +61,14 @@ const legacyModules =
     }),
     CommonModule,
     PrismaModule,
+    HealthModule,
     WorkspacesModule,
     AuthModule,
     KeysModule,
     ProviderConnectionsModule,
     NotificationsModule,
     IncidentsModule,
+    RecoveryModule,
     ReconciliationModule,
     OutcomesModule,
     IngestionModule,

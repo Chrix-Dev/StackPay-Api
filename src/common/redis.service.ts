@@ -58,4 +58,8 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     const result = await this.client.set(key, '1', 'EX', Math.max(1, ttlSeconds), 'NX');
     return result === 'OK';
   }
+
+  async ping(): Promise<string> {
+    return this.client.ping();
+  }
 }

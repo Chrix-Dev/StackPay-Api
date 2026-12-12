@@ -130,6 +130,13 @@ enum NotificationStatus {
   SUPPRESSED
 }
 
+enum RecoveryActionStatus {
+  VERIFIED_READY
+  DISPATCHED
+  REJECTED
+  FAILED
+}
+
 model Developer {
   id                     String    @id @default(uuid())
   email                  String    @unique
@@ -154,8 +161,9 @@ model Developer {
   refreshTokens     RefreshToken[]
   memberships       WorkspaceMember[]
   assignedIncidents Incident[]        @relation("IncidentAssignee")
-  resolvedIncidents Incident[]        @relation("IncidentResolver")
-  plan              Plan              @default(FREE)
+  resolvedIncidents      Incident[]       @relation("IncidentResolver")
+  recoveryActions        RecoveryAction[]
+  plan                   Plan             @default(FREE)
 
   @@index([verifyTokenHash])
   @@index([passwordResetTokenHash])
@@ -183,6 +191,7 @@ model Workspace {
   incidents              Incident[]
   notificationPreference NotificationPreference?
   notificationDeliveries NotificationDelivery[]
+  recoveryActions        RecoveryAction[]
 }
 
 model WorkspaceMember {
@@ -405,6 +414,7 @@ model Payment {
   expectedPayments   ExpectedPayment[]
   outcomes           PaymentOutcome[]
   incidents          Incident[]
+  recoveryActions    RecoveryAction[]
 
   @@unique([workspaceId, provider, environment, providerReference])
   @@index([workspaceId, createdAt, id])
@@ -529,6 +539,7 @@ model Incident {
   assignedTo             Developer?             @relation("IncidentAssignee", fields: [assignedToDeveloperId], references: [id], onDelete: SetNull)
   resolvedBy             Developer?             @relation("IncidentResolver", fields: [resolvedByDeveloperId], references: [id], onDelete: SetNull)
   notificationDeliveries NotificationDelivery[]
+  recoveryActions        RecoveryAction[]
 
   @@index([workspaceId, createdAt, id])
   @@index([workspaceId, status, severity])
@@ -576,4 +587,34 @@ model NotificationDelivery {
   @@unique([workspaceId, dedupKey])
   @@index([workspaceId, createdAt])
   @@index([incidentId, createdAt])
+}
+
+model RecoveryAction {
+  id                          String                 @id @default(uuid())
+  workspaceId                 String
+  incidentId                  String
+  paymentId                   String
+  initiatedByDeveloperId      String
+  webhookId                   String?
+  eventId                     String                 @unique
+  providerReference           String
+  providerVerifiedStatus      PaymentProviderStatus?
+  providerVerifiedAmountMinor BigInt?
+  providerVerifiedCurrency    String?
+  status                      RecoveryActionStatus
+  reason                      String
+  rejectionReason             String?
+  dispatchedToUrl             String?
+  httpStatusCode              Int?
+  createdAt                   DateTime               @default(now())
+  completedAt                 DateTime?
+
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  incident    Incident  @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  payment     Payment   @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  initiatedBy Developer @relation(fields: [initiatedByDeveloperId], references: [id])
+
+  @@index([workspaceId, createdAt])
+  @@index([incidentId, createdAt])
+  @@index([paymentId, status])
 }
