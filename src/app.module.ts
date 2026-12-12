@@ -21,6 +21,7 @@ import { IngestionModule } from './ingestion/ingestion.module';
 import { IncidentsModule } from './incidents/incidents.module';
 import { ReconciliationModule } from './reconciliation/reconciliation.module';
 import { OutcomesModule } from './outcomes/outcomes.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { validateEnv } from './common/env.validation';
 
 const legacyModules =
@@ -62,6 +63,7 @@ const legacyModules =
     AuthModule,
     KeysModule,
     ProviderConnectionsModule,
+    NotificationsModule,
     IncidentsModule,
     ReconciliationModule,
     OutcomesModule,

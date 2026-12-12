@@ -468,4 +468,56 @@ describe('StackPay E2E (Phase 0 & Phase 1 Multi-Tenant Foundations)', () => {
       expect(incList.body.data.some((i: any) => i.type === 'AMOUNT_MISMATCH')).toBe(true);
     });
   });
+
+  describe('Phase 4 Overview Analytics, Usage & Notifications', () => {
+    it('returns real workspace overview and monthly unique transaction usage', async () => {
+      const [overviewRes, usageRes] = await Promise.all([
+        request(app.getHttpServer())
+          .get('/api/v1/dashboard/overview')
+          .set('Authorization', `Bearer ${tokenA}`)
+          .set('x-workspace-id', workspaceAId),
+        request(app.getHttpServer())
+          .get('/api/v1/dashboard/usage')
+          .set('Authorization', `Bearer ${tokenA}`)
+          .set('x-workspace-id', workspaceAId),
+      ]);
+
+      expect(overviewRes.status).toBe(200);
+      expect(overviewRes.body.payments.totalMonitored).toBeGreaterThanOrEqual(2);
+      expect(overviewRes.body.connections.counts.total).toBeGreaterThanOrEqual(1);
+
+      expect(usageRes.status).toBe(200);
+      expect(usageRes.body.metric).toBe('unique_provider_transactions_monitored');
+      expect(usageRes.body.used).toBeGreaterThanOrEqual(2);
+    });
+
+    it('updates notification preferences, dispatches test alert, and logs delivery', async () => {
+      const updateRes = await request(app.getHttpServer())
+        .put('/api/v1/notifications/preferences')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('x-workspace-id', workspaceAId)
+        .send({
+          emailEnabled: true,
+          recipientEmails: ['ops@tenant-a.ng'],
+          minSeverity: 'HIGH',
+          notifyOnIncidentOpened: true,
+          notifyOnIncidentResolved: true,
+        });
+      expect(updateRes.status).toBe(200);
+      expect(updateRes.body.recipientEmails).toEqual(['ops@tenant-a.ng']);
+
+      const testRes = await request(app.getHttpServer())
+        .post('/api/v1/notifications/test')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('x-workspace-id', workspaceAId);
+      expect(testRes.status).toBe(201);
+
+      const deliveriesRes = await request(app.getHttpServer())
+        .get('/api/v1/notifications/deliveries')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('x-workspace-id', workspaceAId);
+      expect(deliveriesRes.status).toBe(200);
+      expect(deliveriesRes.body.some((d: any) => d.recipient === 'ops@tenant-a.ng')).toBe(true);
+    });
+  });
 });

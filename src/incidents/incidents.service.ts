@@ -12,6 +12,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditLogService } from '../common/audit-log.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { serializePaymentRecord } from '../ingestion/payment-normalizer.util';
 import { QueryIncidentsDto } from './dto/query-incidents.dto';
 import { SnoozeIncidentDto } from './dto/snooze-incident.dto';
@@ -40,6 +41,7 @@ export class IncidentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLog: AuditLogService,
+    private readonly notificationsService?: NotificationsService,
   ) {}
 
   private serializeIncident<T extends { payment?: { amountMinor: bigint } | null }>(
@@ -138,6 +140,12 @@ export class IncidentsService {
         },
         update: {},
       });
+    }
+
+    if (this.notificationsService) {
+      await this.notificationsService
+        .enqueueIncidentAlert(created, 'incident.opened')
+        .catch(() => undefined);
     }
 
     return { created: true, incident: created };
@@ -458,6 +466,12 @@ export class IncidentsService {
       { incidentId: incident.id, resolutionNote: dto.resolutionNote.trim() },
       { workspaceId, resourceType: 'Incident', resourceId: incident.id },
     );
+
+    if (this.notificationsService) {
+      await this.notificationsService
+        .enqueueIncidentAlert(updated, 'incident.resolved')
+        .catch(() => undefined);
+    }
 
     return updated;
   }

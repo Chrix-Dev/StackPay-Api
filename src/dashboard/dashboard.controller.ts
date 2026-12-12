@@ -11,6 +11,16 @@ import { DashboardService } from './dashboard.service';
 export class DashboardController {
   constructor(private dashboardService: DashboardService) {}
 
+  @Get('overview')
+  getOverview(@Req() req: any) {
+    return this.dashboardService.getOverview(req.workspace.id);
+  }
+
+  @Get('usage')
+  getUsage(@Req() req: any) {
+    return this.dashboardService.getUsage(req.workspace.id);
+  }
+
   @Get('stats')
   getStats(@Req() req: any) {
     return this.dashboardService.getStats(req.workspace.id);

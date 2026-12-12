@@ -118,6 +118,18 @@ enum IncidentStatus {
   RESOLVED
 }
 
+enum NotificationChannel {
+  EMAIL
+  SLACK
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  SUPPRESSED
+}
+
 model Developer {
   id                     String    @id @default(uuid())
   email                  String    @unique
@@ -166,9 +178,11 @@ model Workspace {
   payments            Payment[]
   providerEvents      ProviderEvent[]
   timelineEvents      PaymentTimelineEvent[]
-  expectedPayments    ExpectedPayment[]
-  paymentOutcomes     PaymentOutcome[]
-  incidents           Incident[]
+  expectedPayments       ExpectedPayment[]
+  paymentOutcomes        PaymentOutcome[]
+  incidents              Incident[]
+  notificationPreference NotificationPreference?
+  notificationDeliveries NotificationDelivery[]
 }
 
 model WorkspaceMember {
@@ -512,12 +526,54 @@ model Incident {
   workspace       Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   payment         Payment?         @relation(fields: [paymentId], references: [id], onDelete: SetNull)
   expectedPayment ExpectedPayment? @relation(fields: [expectedPaymentId], references: [id], onDelete: SetNull)
-  assignedTo      Developer?       @relation("IncidentAssignee", fields: [assignedToDeveloperId], references: [id], onDelete: SetNull)
-  resolvedBy      Developer?       @relation("IncidentResolver", fields: [resolvedByDeveloperId], references: [id], onDelete: SetNull)
+  assignedTo             Developer?             @relation("IncidentAssignee", fields: [assignedToDeveloperId], references: [id], onDelete: SetNull)
+  resolvedBy             Developer?             @relation("IncidentResolver", fields: [resolvedByDeveloperId], references: [id], onDelete: SetNull)
+  notificationDeliveries NotificationDelivery[]
 
   @@index([workspaceId, createdAt, id])
   @@index([workspaceId, status, severity])
   @@index([workspaceId, providerReference, type])
   @@index([paymentId])
   @@index([status, snoozedUntil])
+}
+
+model NotificationPreference {
+  id                       String           @id @default(uuid())
+  workspaceId              String           @unique
+  emailEnabled             Boolean          @default(true)
+  recipientEmails          String[]         @default([])
+  minSeverity              IncidentSeverity @default(MEDIUM)
+  notifyOnIncidentOpened   Boolean          @default(true)
+  notifyOnIncidentResolved Boolean          @default(false)
+  mutedIncidentTypes       IncidentType[]   @default([])
+  createdAt                DateTime         @default(now())
+  updatedAt                DateTime         @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+model NotificationDelivery {
+  id          String              @id @default(uuid())
+  workspaceId String
+  incidentId  String?
+  channel     NotificationChannel @default(EMAIL)
+  eventType   String
+  recipient   String
+  subject     String
+  bodyText    String
+  bodyHtml    String
+  dedupKey    String
+  status      NotificationStatus  @default(PENDING)
+  attempts    Int                 @default(0)
+  lastError   String?
+  sentAt      DateTime?
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  incident  Incident? @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+
+  @@unique([workspaceId, dedupKey])
+  @@index([workspaceId, createdAt])
+  @@index([incidentId, createdAt])
 }

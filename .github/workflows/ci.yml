@@ -71,8 +71,14 @@ jobs:
       - name: Run E2E tests
         run: npm run test:e2e
 
-      - name: Build application
+      - name: Build backend application
         run: npm run build
+
+      - name: Install and build web dashboard
+        working-directory: ./web
+        run: |
+          npm install
+          npm run build
 
   deploy:
     needs: test
