@@ -52,20 +52,24 @@ describe('StackPay E2E (Phase 0 & Phase 1 Multi-Tenant Foundations)', () => {
   }, 30000);
 
   afterAll(async () => {
-    const emails = [emailA, emailB];
-    await prisma.requestLog.deleteMany({ where: { developer: { email: { in: emails } } } });
-    await prisma.auditLog.deleteMany({ where: { developer: { email: { in: emails } } } });
-    await prisma.refreshToken.deleteMany({ where: { developer: { email: { in: emails } } } });
-    await prisma.webhookDelivery.deleteMany({
-      where: { webhook: { developer: { email: { in: emails } } } },
-    });
-    await prisma.webhook.deleteMany({ where: { developer: { email: { in: emails } } } });
-    await prisma.apiKey.deleteMany({ where: { developer: { email: { in: emails } } } });
-    await prisma.workspace.deleteMany({
-      where: { members: { some: { developer: { email: { in: emails } } } } },
-    });
-    await prisma.developer.deleteMany({ where: { email: { in: emails } } });
-    await app.close();
+    if (prisma) {
+      const emails = [emailA, emailB];
+      await prisma.requestLog.deleteMany({ where: { developer: { email: { in: emails } } } });
+      await prisma.auditLog.deleteMany({ where: { developer: { email: { in: emails } } } });
+      await prisma.refreshToken.deleteMany({ where: { developer: { email: { in: emails } } } });
+      await prisma.webhookDelivery.deleteMany({
+        where: { webhook: { developer: { email: { in: emails } } } },
+      });
+      await prisma.webhook.deleteMany({ where: { developer: { email: { in: emails } } } });
+      await prisma.apiKey.deleteMany({ where: { developer: { email: { in: emails } } } });
+      await prisma.workspace.deleteMany({
+        where: { members: { some: { developer: { email: { in: emails } } } } },
+      });
+      await prisma.developer.deleteMany({ where: { email: { in: emails } } });
+    }
+    if (app) {
+      await app.close();
+    }
   }, 30000);
 
   describe('Auth, Default Workspace & Session Rotation', () => {
