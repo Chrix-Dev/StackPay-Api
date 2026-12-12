@@ -17,12 +17,16 @@ describe('StackPay E2E (Phase 0 & Phase 1 Multi-Tenant Foundations)', () => {
   let refreshA: string;
   let workspaceAId: string;
   let keyAId: string;
+  let rawKeyA: string;
   let connectionAId: string;
   let paymentAId: string;
+  let paymentARef: string;
+  let incidentAId: string;
   const paystackTestSecretA = 'sk_test_e2e_workspace_a_secret_key_9988';
 
   let tokenB: string;
   let workspaceBId: string;
+  let userBId: string;
 
   const emailA = `e2e_a_${Date.now()}@test.com`;
   const emailB = `e2e_b_${Date.now()}@test.com`;
@@ -106,6 +110,7 @@ describe('StackPay E2E (Phase 0 & Phase 1 Multi-Tenant Foundations)', () => {
         .send({ email: emailB, password });
       expect(loginB.status).toBe(201);
       tokenB = loginB.body.accessToken;
+      userBId = loginB.body.developer.id;
     });
 
     it('rotates refresh token and rejects replayed token', async () => {
@@ -155,6 +160,7 @@ describe('StackPay E2E (Phase 0 & Phase 1 Multi-Tenant Foundations)', () => {
       expect(res.status).toBe(201);
       expect(res.body.key.keyPrefix).toMatch(/^sk_test_/);
       keyAId = res.body.key.id;
+      rawKeyA = res.body.key.key;
     });
 
     it('User B cannot access Workspace A via route param or x-workspace-id header (403)', async () => {
@@ -252,11 +258,12 @@ describe('StackPay E2E (Phase 0 & Phase 1 Multi-Tenant Foundations)', () => {
       expect(JSON.stringify(listConnRes.body)).not.toContain(paystackTestSecretA);
       expect(JSON.stringify(listConnRes.body)).not.toContain(encrypted.ciphertext);
 
+      paymentARef = `ps_e2e_${Date.now()}`;
       const webhookBody = JSON.stringify({
         event: 'charge.success',
         data: {
           id: 5512345,
-          reference: `ps_e2e_${Date.now()}`,
+          reference: paymentARef,
           status: 'success',
           amount: 1500000,
           currency: 'NGN',
@@ -329,6 +336,132 @@ describe('StackPay E2E (Phase 0 & Phase 1 Multi-Tenant Foundations)', () => {
       expect(connB.status).toBe(404);
       expect(payB.status).toBe(404);
       expect(timelineB.status).toBe(404);
+    });
+  });
+
+  describe('Phase 3 Reliability Engine — Outcomes, Discrepancies, Incidents & Out-of-Order', () => {
+    it('detects PAID_NOT_FULFILLED when merchant reports FAILED via API key, prevents duplicates, and isolates tenants', async () => {
+      // Merchant backend reports FAILED fulfilment using Workspace A API key
+      const outRes = await request(app.getHttpServer())
+        .post('/api/v1/outcomes')
+        .set('x-api-key', rawKeyA)
+        .set('Idempotency-Key', `idem_fail_${Date.now()}`)
+        .send({
+          reference: paymentARef,
+          status: 'FAILED',
+          failureReason: 'Subscription activation timed out',
+        });
+
+      expect(outRes.status).toBe(201);
+      expect(outRes.body.duplicate).toBe(false);
+      expect(outRes.body.linkedPaymentId).toBe(paymentAId);
+      expect(outRes.body.reconciliation.openedCount).toBe(1);
+      incidentAId = outRes.body.reconciliation.incidentIds[0];
+
+      // Second FAILED outcome with new idempotencyKey must NOT create duplicate open incident
+      const secondOut = await request(app.getHttpServer())
+        .post('/api/v1/outcomes')
+        .set('x-api-key', rawKeyA)
+        .set('Idempotency-Key', `idem_fail_2_${Date.now()}`)
+        .send({
+          reference: paymentARef,
+          status: 'FAILED',
+          failureReason: 'Retry still failed',
+        });
+      expect(secondOut.status).toBe(201);
+      expect(secondOut.body.reconciliation.openedCount).toBe(0);
+      expect(secondOut.body.reconciliation.incidentIds[0]).toBe(incidentAId);
+
+      // User B cannot view or resolve User A incident (404)
+      const incB = await request(app.getHttpServer())
+        .get(`/api/v1/incidents/${incidentAId}`)
+        .set('Authorization', `Bearer ${tokenB}`)
+        .set('x-workspace-id', workspaceBId);
+      expect(incB.status).toBe(404);
+
+      // User A cannot assign incident to outsider User B (400)
+      const badAssign = await request(app.getHttpServer())
+        .patch(`/api/v1/incidents/${incidentAId}/assign`)
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('x-workspace-id', workspaceAId)
+        .send({ assigneeDeveloperId: userBId });
+      expect(badAssign.status).toBe(400);
+
+      // User A investigates -> snoozes -> resolves incident
+      const invRes = await request(app.getHttpServer())
+        .patch(`/api/v1/incidents/${incidentAId}/investigate`)
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('x-workspace-id', workspaceAId);
+      expect(invRes.status).toBe(200);
+      expect(invRes.body.status).toBe('INVESTIGATING');
+
+      const snoozeRes = await request(app.getHttpServer())
+        .patch(`/api/v1/incidents/${incidentAId}/snooze`)
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('x-workspace-id', workspaceAId)
+        .send({ snoozedUntil: new Date(Date.now() + 3600000).toISOString() });
+      expect(snoozeRes.status).toBe(200);
+      expect(snoozeRes.body.status).toBe('SNOOZED');
+
+      const resolveRes = await request(app.getHttpServer())
+        .patch(`/api/v1/incidents/${incidentAId}/resolve`)
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('x-workspace-id', workspaceAId)
+        .send({ resolutionNote: 'Verified Paystack settlement and activated subscription' });
+      expect(resolveRes.status).toBe(200);
+      expect(resolveRes.body.status).toBe('RESOLVED');
+      expect(resolveRes.body.resolvedAt).toBeDefined();
+    });
+
+    it('links out-of-order outcome arriving BEFORE webhook and detects AMOUNT_MISMATCH', async () => {
+      const earlyRef = `ps_early_${Date.now()}`;
+
+      // 1. Merchant reports FULFILLED for 10,000 NGN (1,000,000 kobo) BEFORE webhook arrives
+      const earlyOut = await request(app.getHttpServer())
+        .post('/api/v1/outcomes')
+        .set('x-api-key', rawKeyA)
+        .set('Idempotency-Key', `idem_early_${Date.now()}`)
+        .send({
+          reference: earlyRef,
+          status: 'FULFILLED',
+          amountMinor: 1000000,
+          currency: 'NGN',
+        });
+      expect(earlyOut.status).toBe(201);
+      expect(earlyOut.body.linkedPaymentId).toBeNull();
+
+      // 2. Paystack webhook later confirms 15,000 NGN (1,500,000 kobo)
+      const body = JSON.stringify({
+        event: 'charge.success',
+        data: {
+          id: 9988776,
+          reference: earlyRef,
+          status: 'success',
+          amount: 1500000,
+          currency: 'NGN',
+          channel: 'bank_transfer',
+          customer: { email: 'early@buyer.ng' },
+        },
+      });
+      const sig = crypto
+        .createHmac('sha512', paystackTestSecretA)
+        .update(Buffer.from(body, 'utf8'))
+        .digest('hex');
+
+      const hookRes = await request(app.getHttpServer())
+        .post(`/api/v1/ingest/webhooks/paystack/${connectionAId}`)
+        .set('Content-Type', 'application/json')
+        .set('x-paystack-signature', sig)
+        .send(body);
+      expect(hookRes.status).toBe(200);
+
+      // 3. Verify AMOUNT_MISMATCH incident was automatically created
+      const incList = await request(app.getHttpServer())
+        .get(`/api/v1/incidents?reference=${earlyRef}`)
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('x-workspace-id', workspaceAId);
+      expect(incList.status).toBe(200);
+      expect(incList.body.data.some((i: any) => i.type === 'AMOUNT_MISMATCH')).toBe(true);
     });
   });
 });

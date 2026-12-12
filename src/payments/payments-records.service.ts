@@ -82,6 +82,22 @@ export class PaymentsRecordsService {
             processedAt: true,
           },
         },
+        outcomes: {
+          orderBy: [{ occurredAt: 'desc' }, { receivedAt: 'desc' }],
+          take: 10,
+        },
+        incidents: {
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            type: true,
+            severity: true,
+            status: true,
+            title: true,
+            createdAt: true,
+            resolvedAt: true,
+          },
+        },
       },
     });
 
@@ -89,7 +105,16 @@ export class PaymentsRecordsService {
       throw new NotFoundException('Payment record not found');
     }
 
-    return serializePaymentRecord(payment);
+    return {
+      ...serializePaymentRecord(payment),
+      outcomes: (payment.outcomes ?? []).map((o) => ({
+        ...o,
+        fulfilledAmountMinor:
+          o.fulfilledAmountMinor !== null
+            ? o.fulfilledAmountMinor.toString()
+            : null,
+      })),
+    };
   }
 
   async getPaymentTimeline(workspaceId: string, paymentId: string) {

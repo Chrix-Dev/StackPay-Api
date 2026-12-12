@@ -7,8 +7,10 @@ import {
 import { InjectQueue } from '@nestjs/bull';
 import type { Queue } from 'bull';
 import {
+  ApplicationFulfilmentStatus,
   ConnectionStatus,
   IngestionSource,
+  OutcomeStatus,
   PaymentProviderType,
   ProviderConnection,
   TimelineSource,
@@ -20,6 +22,7 @@ import {
   PaystackClientService,
   PaystackRawTransaction,
 } from '../provider-connections/paystack-client.service';
+import { ReconciliationService } from '../reconciliation/reconciliation.service';
 import {
   computeEventPayloadHash,
   maskEmail,
@@ -50,6 +53,7 @@ export class IngestionService {
     private readonly connectionsService: ProviderConnectionsService,
     private readonly paystackClient: PaystackClientService,
     @InjectQueue('ingestion') private readonly ingestionQueue: Queue,
+    private readonly reconciliationService?: ReconciliationService,
   ) {}
 
   async ingestPaystackTransaction(
@@ -212,11 +216,95 @@ export class IngestionService {
       update: {},
     });
 
+    // Out-of-order linking: bind any outcomes or expected payments reported before provider ingestion
+    await this.linkOutOfOrderMerchantRecords(
+      connection.workspaceId,
+      payment.id,
+      connection.provider,
+      connection.environment,
+      reference,
+      payment.applicationStatus,
+    );
+
+    if (this.reconciliationService) {
+      await this.reconciliationService.evaluatePayment(
+        connection.workspaceId,
+        payment.id,
+      );
+    }
+
     return {
       duplicate: false,
       paymentId: payment.id,
       providerEventId: providerEvent.id,
     };
+  }
+
+  private async linkOutOfOrderMerchantRecords(
+    workspaceId: string,
+    paymentId: string,
+    provider: PaymentProviderType,
+    environment: ProviderConnection['environment'],
+    providerReference: string,
+    currentApplicationStatus: ApplicationFulfilmentStatus,
+  ): Promise<void> {
+    if (!this.prisma.expectedPayment || !this.prisma.paymentOutcome) {
+      return;
+    }
+
+    const [linkedExpected, linkedOutcomes] = await Promise.all([
+      this.prisma.expectedPayment.updateMany({
+        where: {
+          workspaceId,
+          provider,
+          environment,
+          providerReference,
+          paymentId: null,
+        },
+        data: { paymentId },
+      }),
+      this.prisma.paymentOutcome.updateMany({
+        where: {
+          workspaceId,
+          provider,
+          environment,
+          providerReference,
+          paymentId: null,
+        },
+        data: { paymentId },
+      }),
+    ]);
+
+    if (linkedOutcomes.count > 0) {
+      const latestOutcome = await this.prisma.paymentOutcome.findFirst({
+        where: { workspaceId, paymentId },
+        orderBy: [{ occurredAt: 'desc' }, { receivedAt: 'desc' }],
+      });
+
+      if (latestOutcome) {
+        const mappedStatus =
+          latestOutcome.status === OutcomeStatus.FULFILLED
+            ? ApplicationFulfilmentStatus.FULFILLED
+            : latestOutcome.status === OutcomeStatus.FAILED
+              ? ApplicationFulfilmentStatus.FAILED
+              : latestOutcome.status === OutcomeStatus.PENDING
+                ? ApplicationFulfilmentStatus.PENDING
+                : ApplicationFulfilmentStatus.UNKNOWN;
+
+        await this.prisma.payment.update({
+          where: { id: paymentId },
+          data: { applicationStatus: mappedStatus },
+        });
+      }
+    } else if (
+      linkedExpected.count > 0 &&
+      currentApplicationStatus === ApplicationFulfilmentStatus.UNKNOWN
+    ) {
+      await this.prisma.payment.update({
+        where: { id: paymentId },
+        data: { applicationStatus: ApplicationFulfilmentStatus.EXPECTED },
+      });
+    }
   }
 
   async handlePaystackWebhook(
@@ -423,5 +511,18 @@ export class IngestionService {
     }
 
     return connections.length;
+  }
+
+  async enqueueReconciliationSweep(): Promise<void> {
+    await this.ingestionQueue.add(
+      'reconcile-sweep',
+      {},
+      {
+        attempts: 2,
+        backoff: { type: 'exponential', delay: 5000 },
+        removeOnComplete: 50,
+        removeOnFail: 50,
+      },
+    );
   }
 }

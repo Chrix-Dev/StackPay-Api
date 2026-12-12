@@ -35,6 +35,11 @@ export class IngestionSchedulerService implements OnModuleInit, OnModuleDestroy 
           `Scheduled polling enqueue failed: ${err instanceof Error ? err.message : String(err)}`,
         );
       });
+      void this.ingestionService.enqueueReconciliationSweep().catch((err) => {
+        this.logger.error(
+          `Scheduled reconciliation sweep enqueue failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
     }, intervalSeconds * 1000);
 
     // Prevent timer from keeping Node process alive during graceful shutdown/tests

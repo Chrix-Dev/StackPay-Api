@@ -87,6 +87,37 @@ enum TimelineSource {
   USER_ACTION
 }
 
+enum OutcomeStatus {
+  FULFILLED
+  FAILED
+  PENDING
+  NOT_FOUND
+}
+
+enum IncidentType {
+  PAID_NOT_FULFILLED
+  FULFILLED_NOT_PAID
+  AMOUNT_MISMATCH
+  CURRENCY_MISMATCH
+  STUCK_PENDING
+  EXPECTED_NOT_OBSERVED
+  MISSING_PROVIDER_EVENT
+}
+
+enum IncidentSeverity {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum IncidentStatus {
+  OPEN
+  INVESTIGATING
+  SNOOZED
+  RESOLVED
+}
+
 model Developer {
   id                     String    @id @default(uuid())
   email                  String    @unique
@@ -108,9 +139,11 @@ model Developer {
   requestLogs   RequestLog[]
   webhooks      Webhook[]
   auditLogs     AuditLog[]
-  refreshTokens RefreshToken[]
-  memberships   WorkspaceMember[]
-  plan          Plan              @default(FREE)
+  refreshTokens     RefreshToken[]
+  memberships       WorkspaceMember[]
+  assignedIncidents Incident[]        @relation("IncidentAssignee")
+  resolvedIncidents Incident[]        @relation("IncidentResolver")
+  plan              Plan              @default(FREE)
 
   @@index([verifyTokenHash])
   @@index([passwordResetTokenHash])
@@ -133,6 +166,9 @@ model Workspace {
   payments            Payment[]
   providerEvents      ProviderEvent[]
   timelineEvents      PaymentTimelineEvent[]
+  expectedPayments    ExpectedPayment[]
+  paymentOutcomes     PaymentOutcome[]
+  incidents           Incident[]
 }
 
 model WorkspaceMember {
@@ -352,6 +388,9 @@ model Payment {
   providerConnection ProviderConnection     @relation(fields: [providerConnectionId], references: [id], onDelete: Cascade)
   providerEvents     ProviderEvent[]
   timelineEvents     PaymentTimelineEvent[]
+  expectedPayments   ExpectedPayment[]
+  outcomes           PaymentOutcome[]
+  incidents          Incident[]
 
   @@unique([workspaceId, provider, environment, providerReference])
   @@index([workspaceId, createdAt, id])
@@ -400,4 +439,85 @@ model PaymentTimelineEvent {
 
   @@unique([paymentId, dedupKey])
   @@index([workspaceId, paymentId, occurredAt])
+}
+
+model ExpectedPayment {
+  id                  String              @id @default(uuid())
+  workspaceId         String
+  paymentId           String?
+  provider            PaymentProviderType @default(PAYSTACK)
+  environment         KeyEnvironment      @default(TEST)
+  providerReference   String
+  expectedAmountMinor BigInt
+  currency            String              @default("NGN")
+  customerEmailMasked String?
+  metadata            Json?
+  expiresAt           DateTime?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  workspace Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  payment   Payment?   @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  incidents Incident[]
+
+  @@unique([workspaceId, provider, environment, providerReference])
+  @@index([workspaceId, createdAt])
+  @@index([expiresAt])
+}
+
+model PaymentOutcome {
+  id                   String              @id @default(uuid())
+  workspaceId          String
+  paymentId            String?
+  provider             PaymentProviderType @default(PAYSTACK)
+  environment          KeyEnvironment      @default(TEST)
+  providerReference    String
+  status               OutcomeStatus
+  fulfilledAmountMinor BigInt?
+  currency             String?
+  idempotencyKey       String
+  failureReason        String?
+  metadata             Json?
+  occurredAt           DateTime
+  receivedAt           DateTime            @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  payment   Payment?  @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@unique([workspaceId, idempotencyKey])
+  @@index([workspaceId, providerReference, occurredAt])
+  @@index([paymentId, occurredAt])
+}
+
+model Incident {
+  id                    String           @id @default(uuid())
+  workspaceId           String
+  paymentId             String?
+  expectedPaymentId     String?
+  providerReference     String
+  type                  IncidentType
+  severity              IncidentSeverity
+  status                IncidentStatus   @default(OPEN)
+  title                 String
+  description           String
+  evidence              Json
+  assignedToDeveloperId String?
+  snoozedUntil          DateTime?
+  resolvedByDeveloperId String?
+  resolutionNote        String?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+  resolvedAt            DateTime?
+
+  workspace       Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  payment         Payment?         @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  expectedPayment ExpectedPayment? @relation(fields: [expectedPaymentId], references: [id], onDelete: SetNull)
+  assignedTo      Developer?       @relation("IncidentAssignee", fields: [assignedToDeveloperId], references: [id], onDelete: SetNull)
+  resolvedBy      Developer?       @relation("IncidentResolver", fields: [resolvedByDeveloperId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt, id])
+  @@index([workspaceId, status, severity])
+  @@index([workspaceId, providerReference, type])
+  @@index([paymentId])
+  @@index([status, snoozedUntil])
 }
